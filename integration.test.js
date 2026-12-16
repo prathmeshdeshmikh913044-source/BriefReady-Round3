@@ -31,6 +31,15 @@ test('audit, private session, client feedback, immutable versions and stale writ
   assert.equal((await request('auth/me', null, signup.cookie)).user.email, 'test@example.com');
   assert.equal((await request('auth/me')).authenticated, false);
 
+  const clientAccount = await request('auth/signup', { email: 'client@example.com', fullName: 'Client', password: 'Test-Pass9', role: 'client' });
+  assert.equal(clientAccount.user.role, 'client');
+  assert.equal((await request('auth/login', { email: 'client@example.com', password: 'incorrect' })).code, 401);
+  const login = await request('auth/login', { email: 'client@example.com', password: 'Test-Pass9' });
+  assert.equal(login.user.role, 'client');
+  assert.equal((await request('auth/me', null, login.cookie)).authenticated, true);
+  assert.equal((await request('auth/logout', {}, login.cookie)).code, 200);
+  assert.equal((await request('auth/me', null, login.cookie)).authenticated, false);
+
   const id = randomBytes(24).toString('hex').toUpperCase();
   const draft = { project: { id, title: 'Demo', message: 'Build a website. Deliver Monday. Deliver Friday.', approved_version: 0 },
     items: analysis.items, snapshots: [], changeRequests: [], activity: [], versions: [], attachments: [] };
@@ -50,6 +59,7 @@ test('audit, private session, client feedback, immutable versions and stale writ
   next.snapshots = [{ version: 1, title: next.project.title, source: next.project.message, items: structuredClone(next.items) }];
   const published = await request('brief-projects', next, signup.cookie);
   assert.equal(published.bundle.snapshots.length, 1);
+  assert.ok(Number.isFinite(Date.parse(published.bundle.snapshots[0].at)));
   published.bundle.project.approved_version = 1;
   const approved = await request('brief-projects', published.bundle);
   assert.equal(approved.bundle.project.approved_version, 1);

@@ -684,7 +684,16 @@
     @keyframes btnSpin { to { transform: rotate(360deg); } }
     @media(prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior:auto!important; animation-duration:.001ms!important; transition-duration:.001ms!important; } .vertical-nav-btn:hover { transform:none; } }
   </style>
-</head>
+<style>
+#briefWorkspaceContainer,#marketplaceContainer,#mktChatForm input,.surface-card{min-width:0;overflow-wrap:anywhere}
+@media(max-width:640px){
+#marketplaceContainer input:not([type=checkbox]),#briefWorkspaceContainer input:not([type=checkbox]),#marketplaceContainer select{min-width:0;max-width:100%}
+#marketplaceContainer .flex.justify-between:not(.flex-col),#briefWorkspaceContainer .flex.justify-between:not(.flex-col){flex-wrap:wrap;gap:.5rem}
+#marketplaceContainer .grid>*,#briefWorkspaceContainer .grid>*{min-width:0}
+}
+@media(min-width:768px){#publicHowItWorks .grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(min-width:1100px){#publicHowItWorks .grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+</style></head>
 <body>
   <noscript><div style="padding:24px;font-family:system-ui,sans-serif;text-align:center">BriefReady needs JavaScript to run. Please enable it and reload the page.</div></noscript>
   <!-- ======================================================================
@@ -857,18 +866,23 @@
         <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
           <div class="rounded-2xl border p-5" style="border-color: var(--border-hairline); background-color: var(--bg-subtle);">
             <div class="mono text-[12px] font-bold mb-2" style="color: var(--gold-ochre);">STEP 01</div>
-            <div class="font-bold text-[16px] mb-1">Paste &amp; Audit Scope</div>
-            <p class="text-[13px] m-0" style="color: var(--ink-secondary);">Drop the client's raw message and inspect Confirmed, Unclear, and Missing requirements with live quote highlighting.</p>
+            <div class="font-bold text-[16px] mb-1">Paste</div>
+            <p class="text-[13px] m-0" style="color: var(--ink-secondary);">Paste the client's raw message.</p>
           </div>
           <div class="rounded-2xl border p-5" style="border-color: var(--border-hairline); background-color: var(--bg-subtle);">
             <div class="mono text-[12px] font-bold mb-2" style="color: var(--gold-ochre);">STEP 02</div>
-            <div class="font-bold text-[16px] mb-1">Share Questions &amp; Sync</div>
-            <p class="text-[13px] m-0" style="color: var(--ink-secondary);">Clients connect via your shared link or marketplace project, answer via quick-reply chips, and attach logos/PDFs.</p>
+            <div class="font-bold text-[16px] mb-1">Verify</div>
+            <p class="text-[13px] m-0" style="color: var(--ink-secondary);">Check each requirement against its source quote.</p>
           </div>
           <div class="rounded-2xl border p-5" style="border-color: var(--border-hairline); background-color: var(--bg-subtle);">
             <div class="mono text-[12px] font-bold mb-2" style="color: var(--gold-ochre);">STEP 03</div>
-            <div class="font-bold text-[16px] mb-1">Lock Brief &amp; Deliver</div>
-            <p class="text-[13px] m-0" style="color: var(--ink-secondary);">Capture versioned client approval, manage post-approval scope changes, complete milestones, and earn verified 5★ reviews.</p>
+            <div class="font-bold text-[16px] mb-1">Questions</div>
+            <p class="text-[13px] m-0" style="color: var(--ink-secondary);">Clients connect via your shared link or marketplace project, answer via quick-reply chips, and attach logos/PDFs.</p>
+          </div>
+          <div class="rounded-2xl border p-5" style="border-color: var(--border-hairline); background-color: var(--bg-subtle);">
+            <div class="mono text-[12px] font-bold mb-2" style="color: var(--gold-ochre);">STEP 04</div>
+            <div class="font-bold text-[16px] mb-1">Final Brief</div>
+            <p class="text-[13px] m-0" style="color: var(--ink-secondary);">Capture versioned client approval, manage post-approval scope changes, complete milestones, and collect verified reviews.</p>
           </div>
         </div>
       </div>
@@ -1228,8 +1242,8 @@
          ==================================================================== */
       const STORAGE_KEYS = {
         theme: "br_theme_v2",
-        draft: "br_draft_v2",
-        history: "br_history_v2",
+        get draft(){return "br_draft_v3:"+accountUserId()},
+        get history(){return "br_history_v3:"+accountUserId()},
         sharedPrefix: "br_shared_"
       };
 
@@ -1261,7 +1275,7 @@
 
       // Full-stack backend connection state
       const backend = {
-        available: false,
+        available: false, marketplaceAvailable: false,
         sse: null
       };
 
@@ -1361,7 +1375,7 @@
         viewingFlId: "fl-1",
         activeThreadId: "th-1",
         projectsTab: "Pending",
-        earningsYear: "2026",
+        earningsYear: "All",
         filters: {
           search: "",
           skills: [],
@@ -1390,7 +1404,15 @@
         return new Date(Date.now() + offsetDays * 86400000).toISOString().slice(0, 10);
       }
 
-      function copyTextSafe(text) {
+      async function copyTextSafe(text) {
+        try {
+          if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(text);
+            return true;
+          }
+        } catch {
+          // Try copying through a temporary selection.
+        }
         const ta = document.createElement("textarea");
         ta.value = text;
         ta.setAttribute("readonly", "");
@@ -1398,8 +1420,9 @@
         ta.style.opacity = "0";
         document.body.appendChild(ta);
         ta.select();
-        try { document.execCommand("copy"); } catch {}
-        ta.remove();
+        try { return document.execCommand("copy"); }
+        catch { return false; }
+        finally { ta.remove(); }
       }
 
       let toastTimer = null;
@@ -1431,8 +1454,8 @@
       }
 
       // Deterministic Local Scope Extractor (mirrors server.cjs quote guardrail)
-      function localAnalyzeMessage(message) {
-        return window.BriefAudit ? BriefAudit.analyze(message) : [];
+      function localAnalyzeMessage(message, context) {
+        return window.BriefAudit ? BriefAudit.analyze(message, context) : [];
       }
 
       function getMktUser(id) {
@@ -1444,12 +1467,12 @@
         const completed = all.filter(p => p.status === "Completed");
         const active = all.filter(p => p.status !== "Completed");
         const reviews = state.mkt.reviews.filter(r => r.freelancerId === flId);
-        const avgRating = reviews.length ? Number((reviews.reduce((s, r) => s + r.rating, 0) / reviews.length).toFixed(1)) : 5.0;
+        const avgRating = reviews.length ? Number((reviews.reduce((s, r) => s + r.rating, 0) / reviews.length).toFixed(1)) : 0;
         return {
-          all, completedCount: completed.length, activeCount: active.length,
+          all, completedCount: getMktUser(flId).completedCount ?? completed.length, activeCount: active.length,
           reviews, reviewCount: reviews.length, avgRating,
-          totalEarned: completed.reduce((s, p) => s + p.agreedPrice, 0),
-          pendingAmount: active.reduce((s, p) => s + p.agreedPrice, 0)
+          totalEarned: all.filter(p=>p.paymentStatus==="Paid").reduce((s, p) => s + p.agreedPrice, 0),
+          pendingAmount: all.filter(p=>p.paymentStatus!=="Paid").reduce((s, p) => s + p.agreedPrice, 0)
         };
       }
 
@@ -1480,7 +1503,7 @@
           approvalNote: state.brief.approvalNote || "",
           project: {
             id: state.brief.projectId,
-            title: state.brief.title,
+            title: state.brief.title, autoTitle:state.brief.autoTitle||"",
             message: state.brief.message,
             workStage: state.brief.workStage,
             replyTone: state.brief.replyTone,
@@ -1501,8 +1524,9 @@
         state.brief.approvalNote = bundle.approvalNote || "";
         state.brief.approval = bundle.approval || null;
         state.brief.projectId = bundle.project.id || state.brief.projectId;
-        state.brief.title = bundle.project.title || "Shared Project";
-        state.brief.message = bundle.project.message || state.brief.message;
+        state.brief.title = bundle.project.title ?? "";
+        state.brief.autoTitle=bundle.project.autoTitle||"";
+        state.brief.message = bundle.project.message ?? "";
         state.brief.workStage = bundle.project.workStage || "Discovery & Scope Review";
         state.brief.replyTone = bundle.project.replyTone || "warm";
         state.brief.approvedVersion = Number(bundle.project.approved_version || 0);
@@ -1532,11 +1556,25 @@
           ok = false;
           reason = "This browser's storage is full (large attachments). Remove a file or connect the server.";
         }
+        if(ok && !state.user.demo && !backend.available){ok=false;reason="Server unavailable. Please retry.";}
         if (ok && backend.available && (!state.user?.demo || state.brief.revision)) {
           const res = await apiRequest("/api/brief-projects", { method: "POST", body: bundle });
+          if(bundle.project.id!==state.brief.projectId)return false;
           if (res === null) { ok = false; reason = "Server unreachable. Your changes are kept on this device."; }
           else if (res && res.__error) { ok = false; reason = res.__error; }
           else if (res?.bundle) applySharedBundle(res.bundle);
+        }
+        if(!state.user.demo && state.role==="freelancer"){
+          try{
+            const data=ok?buildSharedBundle():bundle;
+            const history=loadHistory();
+            const entry=history.find(h=>h.project?.id===data.project.id);
+            if(entry)Object.assign(entry,data,{savedAt:todayISO()});
+            else if(data.project.title)history.unshift({...data,savedAt:todayISO()});
+            saveHistory(history);
+            if(ok)localStorage.removeItem(STORAGE_KEYS.draft);
+            else localStorage.setItem(STORAGE_KEYS.draft,JSON.stringify(data));
+          }catch{if(!ok)reason="Save failed. Keep this tab open and retry.";}
         }
         setSaveStatus(ok ? "saved" : "failed", reason);
         return ok;
@@ -1568,27 +1606,74 @@
         return false;
       }
 
+      function clearSample(){
+        Object.assign(state.brief,{projectId:newProjectId(),title:"",message:"",items:[],revision:0,activeQuoteId:"",snapshots:[],versions:[],changeRequests:[],attachments:[],activity:[],approval:null,approvedVersion:0,approvalNote:"",workStage:"Discovery & Scope Review",replyTone:"warm"});
+        state.saveStatus="";
+      }
+      function restoreTyping(){
+        if(state.role!=="freelancer"||state.user.demo)return;
+        try{
+          const draft=JSON.parse(localStorage.getItem(STORAGE_KEYS.draft)||"null");
+          if(typeof draft?.message!=="string")return;
+          if(draft.id===state.brief.projectId&&draft.revision===(state.brief.revision||0)||(!draft.revision&&!state.brief.revision)){
+            state.brief.message=draft.message;
+            state.brief.step=1;
+          }
+        }catch{}
+      }
+      function marketId(){return state.user.demo ? (state.role==="client"?"cl-1":"fl-1") : state.user.id;}
+      function resetMarket(){
+        backend.sse?.close(); backend.sse=null;
+        backend.marketplaceAvailable=false;
+        state.activeThreadId=null;
+        state.mkt={users:[],requests:[],projects:[],threads:[],reviews:[],notifications:[],blockedIds:[]};
+      }
+      async function activateMarket(){
+        resetMarket();
+        if(state.user.demo){state.mkt=createFallbackMarketplace();return;}
+        backend.marketplaceAvailable=true;
+        await syncMarketplaceFromServer();
+        connectSSE();
+      }
       async function syncMarketplaceFromServer() {
-        if (!backend.available) return;
+        if (!backend.marketplaceAvailable) return;
+        const current=state.user;
         const res = await apiRequest("/api/marketplace/state");
+        if(current!==state.user || !backend.marketplaceAvailable)return;
         if (res && Array.isArray(res.users)) {
           state.mkt = res;
-        }
+        } else showToast(res?.__error || "Marketplace offline. Refresh to retry.");
       }
 
       function connectSSE() {
         if (!backend.available || typeof EventSource === "undefined" || backend.sse) return;
         try {
           const es = new EventSource("/api/events");
+          es.onopen=()=>{if(backend.sse===es)es.dispatchEvent(new Event("marketplace_updated"));};
           backend.sse = es;
           es.addEventListener("marketplace_updated", async () => {
             await syncMarketplaceFromServer();
-            if (state.isLoggedIn) renderWorkspace();
+            if (!state.isLoggedIn || backend.sse!==es) return;
+            renderChrome();
+            if(state.navPage==="home")return;
+            const focus=document.activeElement;
+            if(focus?.matches("input,textarea,select") && focus.id!=="mktChatInput"){
+              showToast("Marketplace updated. Reopen the page after editing.");
+              return;
+            }
+            const chat=document.getElementById("mktChatInput"), draft=chat?.value, thread=state.activeThreadId;
+            renderMarketplace();
+            const next=document.getElementById("mktChatInput");
+            if(next && draft && thread===state.activeThreadId)next.value=draft;
+            if(next && chat===focus)next.focus();
           });
           es.addEventListener("brief_updated", async ev => {
             try {
               const info = JSON.parse(ev.data || "{}");
-              if (info.projectId && info.projectId === state.brief.projectId) {
+              if (backend.sse===es && info.projectId === state.brief.projectId && info.revision>state.brief.revision) {
+                if(document.activeElement?.matches("input,textarea")||state.saveStatus==="saving"){
+                  showToast("This brief has changed. Reopen it before saving.");return;
+                }
                 await loadBriefByCode(info.projectId);
                 if (state.isLoggedIn && state.navPage === "home") renderBriefWorkspace();
               }
@@ -1644,7 +1729,8 @@
 
       function updateSidebarProgress() {
         const label = document.getElementById("sidebarBriefProgress");
-        if (label) label.textContent = state.brief.items.filter(item => item.status === "Confirmed" && (!item.contradiction || item.client_answer)).length + " of " + state.brief.items.length + " confirmed";
+        const shown=state.role==="client"&&state.brief.step===4 ? state.brief.snapshots.at(-1)?.items||state.brief.items : state.brief.items;
+        if (label) label.textContent = shown.filter(item => item.status === "Confirmed" && (!item.contradiction || item.client_answer)).length + " of " + shown.length + " confirmed";
       }
 
       function renderChrome() {
@@ -1663,7 +1749,7 @@
         const vp = document.getElementById("drawerVerifyPill");
         if (vp) {
           const u = state.user || {};
-          vp.textContent = u.demo ? "Demo account" : (u.verified === false ? "Email not verified" : (u.verified ? "Email verified" : "Verification unknown (offline)"));
+          vp.textContent = u.demo ? "Demo account" : (u.verified === false ? "Email not verified" : (u.verified ? "Email verified" : "Email verification unavailable"));
         }
         document.getElementById("switchRoleTargetLabel").textContent = state.role === "client" ? "Freelancer" : "Client";
         const bp = document.getElementById("drawerBackendPill");
@@ -1758,15 +1844,17 @@
         const isClient = state.role === "client";
         const publishedForClient = isClient ? b.snapshots.at(-1) : null;
         const reviewItems = publishedForClient?.items || b.items;
-        const confirmed = b.items.filter(i => i.checked || i.status === "Confirmed");
-        const excluded = b.items.filter(i => i.status === "Out of scope");
-        const open = b.items.filter(i => !i.checked && i.status !== "Out of scope");
+        const confirmed = reviewItems.filter(i => i.status !== "Out of scope" && (i.checked || i.status === "Confirmed"));
+        const excluded = reviewItems.filter(i => i.status === "Out of scope");
+        const open = reviewItems.filter(i => !i.checked && i.status !== "Confirmed" && i.status !== "Out of scope" && !i.client_answer && i.question && i.published_to_client!==false);
+        const last=b.snapshots.at(-1);
+        const version=publishedForClient?.version || (last && last.source===b.message && last.title===b.title && JSON.stringify(last.items)===JSON.stringify(b.items) ? last.version : b.snapshots.length+1);
         const opener = b.replyTone === "warm"
           ? "Hi! Thanks for sharing your project details. Here is our quote-verified scope summary and remaining questions:"
-          : "Hello — below is the confirmed v1 baseline and remaining open items before locking delivery:";
+          : `Hello — below is the v${version} scope and remaining open items before locking delivery:`;
         let out = `${opener}\n\nCONFIRMED SCOPE:\n` + (confirmed.map(i => `• ${i.title}: ${i.client_answer || i.detail}`).join("\n") || "• Reviewing initial request.");
         if (excluded.length) {
-          out += `\n\nOUT OF SCOPE (V1 EXCLUSIONS):\n` + excluded.map(i => `• ${i.title}`).join("\n");
+          out += `\n\nOUT OF SCOPE (V${version} EXCLUSIONS):\n` + excluded.map(i => `• ${i.client_answer || i.detail || i.title}`).join("\n");
         }
         out += `\n\nOPEN QUESTIONS:\n` + (open.map((i, idx) => `${idx + 1}. ${i.question}`).join("\n") || "None — all items settled!");
         return out;
@@ -1789,23 +1877,34 @@
       async function runAnalyzeFlow(msg) {
         if (state.analyzing) return;
         if (msg.length > 8000) { showToast("Use up to 8,000 characters."); return; }
+        const analyzingProject=state.brief.projectId;
         state.analyzing = true;
         state.brief.message = msg;
         showToast("Verifying scope with quote guardrail...");
+        const now = new Date();
+        const referenceDate = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0")].join("-");
         let items = null;
         let analysisNote = "Offline mode: used the rule-based check.";
         if (backend.available) {
-          const res = await apiRequest("/api/analyze", { method: "POST", body: { message: msg } });
+          const res = await apiRequest("/api/analyze", { method: "POST", body: { message: msg, referenceDate } });
           if (res && Array.isArray(res.items) && res.items.length) items = res.items;
           else if (res === null) analysisNote = "Server unreachable. Used the rule-based check.";
           else analysisNote = "The analysis service is busy. Used the rule-based check instead.";
         }
-        state.brief.items = items || localAnalyzeMessage(msg);
+        if(state.brief.projectId!==analyzingProject || state.brief.message!==msg){state.analyzing=false;return;}
+        state.brief.items = items || localAnalyzeMessage(msg, { referenceDate });
+        if (!Object.values(PRESETS).some(preset => preset.message === msg) &&
+            (!state.brief.title || state.brief.title===state.brief.autoTitle || state.brief.title === "Local shop" || Object.values(PRESETS).some(preset => preset.label === state.brief.title))) {
+          const deliverable = state.brief.items.find(item => item.id === "audit-0")?.quote;
+          state.brief.title = (deliverable || msg.split(/[.!?\n]/)[0]).replace(/^(?:i\s+|we\s+)?(?:need|want|build|create|develop)\s+(?:an?\s+)?/i, "").trim().slice(0, 100) || "Untitled project";
+          state.brief.autoTitle=state.brief.title;
+        }
         state.brief.activeQuoteId = state.brief.items[0]?.id || "";
         state.brief.step = 2;
-        await saveBriefEverywhere();
+        const saved=await saveBriefEverywhere();
         state.analyzing = false;
         goToStep(2);
+        if(!saved){showToast(state.saveReason);return;}
         showToast(items ? "Analysed by the server. Every quote is checked against your message." : analysisNote);
       }
 
@@ -1838,14 +1937,21 @@
         const b = state.brief;
         const isClient = state.role === "client";
         if (isClient && b.step < 3) b.step = 3;
+        if(isClient && !state.user.demo && !b.revision){
+          root.innerHTML=`<section class="surface-card p-6 space-y-4"><h1 class="serif text-[26px]">Connect a project</h1>
+            <p>Open a project from My Projects or paste the link your freelancer sent.</p>
+            <form id="clientDirectConnectForm" class="flex flex-wrap gap-2"><input id="clientConnectUrlInput" required aria-label="Project link or code" placeholder="Project link or code" class="input-editorial flex-1 rounded-xl p-3"><button class="btn-navy px-4 py-2">Connect</button></form>
+            <button type="button" class="btn-pill-outline px-4 py-2" data-action="nav" data-page="projects">My Projects</button></section>`;
+          return;
+        }
         const publishedForClient = isClient ? b.snapshots.at(-1) : null;
         const reviewItems = publishedForClient?.items || b.items;
 
-        const confirmed = b.items.filter(i => i.checked || i.status === "Confirmed").length;
+        const confirmed = (b.step===4 ? reviewItems : b.items).filter(i => i.status!=="Out of scope" && (i.checked || i.status==="Confirmed")).length;
         const unclear = b.items.filter(i => !i.checked && i.status === "Unclear").length;
         const missing = b.items.filter(i => !i.checked && i.status === "Missing").length;
         const activeItem = b.items.find(i => i.id === b.activeQuoteId) || b.items[0];
-        const shareUrl = `${window.location.origin}${window.location.pathname}?project=${encodeURIComponent(b.projectId)}`;
+        
 
         const highlightSource = () => {
           const msg = b.message || "";
@@ -1950,7 +2056,7 @@
                 </h1>
               </div>
               <div class="flex flex-wrap items-center gap-2">
-                <span class="status-pill-modern pill-Confirmed"><span class="status-pill-dot"></span><span>${confirmed} of ${b.items.length} confirmed</span></span>
+                <span class="status-pill-modern pill-Confirmed"><span class="status-pill-dot"></span><span>${confirmed} of ${b.step===4?reviewItems.length:b.items.length} confirmed</span></span>
                 ${!isClient ? `<button type="button" data-action="copy-portal-link" class="btn-pill-outline px-3.5 py-1.5 text-[12px]">Copy Client Link</button>` : ""}
               </div>
             </div>
@@ -1984,7 +2090,8 @@
                     <span class="text-[15px] font-bold">Client message</span>
                     <div class="flex flex-wrap items-center gap-2.5">
                       <span id="briefPresetChip" class="paste-chip">${esc(presetChipLabel(b.message))}</span>
-                      <button type="button" data-action="save-shared-project" class="btn-pill-outline px-4 py-2 text-[12.5px]">+ Save as Draft</button>
+                      <button type="button" data-action="rename-brief" class="btn-pill-outline px-5 py-2.5 text-[13.5px]">Rename project</button>
+                    <button type="button" data-action="save-shared-project" class="btn-pill-outline px-4 py-2 text-[12.5px]">+ Save as Draft</button>
                     </div>
                   </div>
                   <textarea id="briefMsgTextarea" maxlength="8000" rows="6" placeholder="Paste WhatsApp message, email, or call transcript..." class="input-editorial w-full rounded-3xl p-5 text-[16px] leading-relaxed mb-5" style="min-height:170px;">${esc(b.message)}</textarea>
@@ -2094,7 +2201,7 @@
 
                 <!-- Questions List -->
                 ${(() => {
-                  const qList = b.items.filter(i => isClient ? i.published_to_client : (!i.checked && i.status !== "Out of scope"));
+                  const qList = b.items.filter(i => i.question && !i.client_answer && !i.checked && i.status !== "Confirmed" && i.status !== "Out of scope" && (!isClient || i.published_to_client));
                   if (!qList.length) {
                     return `<div class="surface-card p-8 text-center"><div class="serif text-[22px] font-bold mb-1">All open questions settled!</div><p class="text-[13px]" style="color:var(--ink-secondary);">Proceed to Final Brief to lock approval.</p></div>`;
                   }
@@ -2185,7 +2292,7 @@
                       <h2 class="serif text-[26px] font-extrabold text-white">Final Project Brief</h2>
                     </div>
                     <span class="mono text-[11.5px] px-3 py-1 rounded-full" style="background:rgba(184,235,84,0.2); color:#DDF89C;">
-                      ${b.approvedVersion > 0 ? `✓ Approved v${b.approvedVersion}` : `${confirmed} of ${b.items.length} confirmed`}
+                      ${b.approvedVersion > 0 && b.approvedVersion===b.snapshots.at(-1)?.version ? `✓ Approved v${b.approvedVersion}` : `${confirmed} of ${reviewItems.length} confirmed`}
                     </span>
                   </div>
 
@@ -2193,13 +2300,13 @@
                     <div class="rounded-2xl border p-4" style="border-color:var(--confirmed-border); background-color:var(--bg-subtle);">
                       <div class="mono text-[10.5px] font-bold uppercase mb-2" style="color:var(--confirmed-text);">Confirmed Decisions</div>
                       <div class="space-y-2 text-[13px]">
-                        ${reviewItems.filter(i => i.checked || i.status === "Confirmed").map(i => `<div><strong>✓ ${esc(i.title)}:</strong> ${esc(i.client_answer || i.detail)}</div>`).join("") || "No confirmed items yet."}
+                        ${reviewItems.filter(i => i.status !== "Out of scope" && (i.checked || i.status === "Confirmed")).map(i => `<div><strong>✓ ${esc(i.title)}:</strong> ${esc(i.client_answer || i.detail)}${i.quote ? `<div class="text-[11px]">Source: “${esc(i.quote)}”</div>` : ""}</div>`).join("") || "No confirmed items yet."}
                       </div>
                     </div>
                     <div class="rounded-2xl border p-4" style="border-color:var(--border-hairline); background-color:var(--bg-subtle);">
                       <div class="mono text-[10.5px] font-bold uppercase mb-2" style="color:var(--unclear-text);">Open Items &amp; Exclusions</div>
                       <div class="space-y-2 text-[13px]">
-                        ${reviewItems.filter(i => !i.checked).map(i => `<div><strong>${i.status === "Out of scope" ? "⊘ [Excluded]" : "•"} ${esc(i.title)}:</strong> ${esc(i.question)}</div>`).join("") || "All items confirmed!"}
+                        ${reviewItems.filter(i => i.status === "Out of scope" || (!i.checked && i.status !== "Confirmed" && !i.client_answer && i.question && (!isClient || i.published_to_client!==false))).map(i => `<div><strong>${i.status === "Out of scope" ? "⊘ [Excluded]" : "•"} ${esc(i.title)}:</strong> ${esc(i.status === "Out of scope" ? i.detail || i.quote : i.question)}</div>`).join("") || "No open items or exclusions."}
                       </div>
                     </div>
                   </div>
@@ -2236,9 +2343,9 @@
                     <button type="button" data-action="brief-step" data-step="3" class="btn-pill-outline px-4 py-2 text-[12.5px]">← Back to Questions</button>
                     <div class="flex flex-wrap gap-2">
                       ${!isClient ? `<button type="button" data-action="send-for-approval" class="btn-navy px-4 py-2 text-[12.5px]">Send Version v${b.snapshots.length + 1} for Approval →</button>` : ""}
-                      <button type="button" data-action="download-brief" data-ext="txt" class="btn-pill-outline px-3.5 py-2 text-[12px]">Download .txt</button>
-                      <button type="button" data-action="download-brief" data-ext="md" class="btn-pill-outline px-3.5 py-2 text-[12px]">Download .md</button>
                       <button type="button" data-action="export-pdf" class="btn-pill-outline px-3.5 py-2 text-[12px]">Export PDF (print)</button>
+                      <button type="button" data-action="export-txt" class="btn-pill-outline px-3.5 py-2 text-[12px]">Export TXT</button>
+                      <button type="button" data-action="export-md" class="btn-pill-outline px-3.5 py-2 text-[12px]">Export Markdown</button>
                       <button type="button" data-action="export-json" class="btn-pill-outline px-3.5 py-2 text-[12px]">Export project data (JSON)</button>
                     </div>
                   </div>
@@ -2250,7 +2357,7 @@
                 ${!isClient && b.changeRequests.length ? `
                   <div class="surface-card p-6">
                     <div class="mono text-[10.5px] font-bold uppercase mb-1" style="color:var(--gold-ochre);">POST-APPROVAL SCOPE CHANGES</div>
-                    <h3 class="serif text-[22px] font-extrabold mb-3">Client Scope Change Requests (${b.changeRequests.length})</h3>
+                    <h3 class="serif text-[22px] font-extrabold mb-3">Client Scope Change Requests (${b.changeRequests.filter(cr=>cr.by!=="freelancer").length})</h3>
                     <div class="space-y-3">
                       ${b.changeRequests.filter(cr => cr.by !== "freelancer").map(cr => `
                         <div class="rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3" style="border-color:var(--border-hairline); background-color:var(--bg-subtle);">
@@ -2261,7 +2368,7 @@
                           ${cr.status === "Pending" ? `
                             <div class="flex gap-2">
                               <button type="button" data-action="decide-scope-change" data-id="${esc(cr.id)}" data-decision="Accepted" class="btn-navy px-3.5 py-1.5 text-[12px]">Accept &amp; Add ✓</button>
-                              <button type="button" data-action="decide-scope-change" data-id="${esc(cr.id)}" data-decision="Declined" class="btn-pill-outline px-3.5 py-1.5 text-[12px]" style="color:var(--missing-text);">Decline</button>
+                              <button type="button" data-action="decide-scope-change" data-id="${esc(cr.id)}" data-decision="Declined" class="btn-pill-outline px-3.5 py-1.5 text-[12px]" style="color:var(--missing-text);">${isClient?"Withdraw":"Decline"}</button>
                             </div>
                           ` : `<span class="status-pill-modern ${cr.status === "Accepted" ? "pill-Confirmed" : "pill-Missing"}"><span>${esc(cr.status)}</span></span>`}
                         </div>
@@ -2279,7 +2386,7 @@
                     </div>
                     <div class="flex flex-wrap sm:flex-nowrap gap-2">
                       <input id="clientApprovalNote" type="text" placeholder="Optional approval note or requested change..." class="input-editorial flex-1 rounded-xl px-3.5 py-2 text-[13px]" />
-                      <button type="button" data-action="client-approve-brief" ${!b.snapshots.length || b.snapshots.at(-1).version <= b.approvedVersion ? "disabled" : ""} class="btn-navy px-5 py-2 text-[12.5px]">Approve v${b.snapshots.at(-1)?.version || "—"} ✓</button>
+                      <button type="button" data-action="client-approve-brief" ${!b.snapshots.length || b.snapshots.at(-1).version <= b.approvedVersion ? "disabled" : ""} class="btn-navy px-5 py-2 text-[12.5px]">${b.snapshots.at(-1)?.version ? `Approve v${b.snapshots.at(-1).version} ✓` : "Waiting for freelancer submission"}</button>
                     </div>
                     ${b.snapshots.length ? `
                       <form id="clientScopeChangeForm" class="pt-4 border-t space-y-2.5" style="border-color:var(--border-hairline);">
@@ -2315,8 +2422,8 @@
             if (f.skills.length && !f.skills.some(s => (fl.skills || []).includes(s))) return false;
             if (f.availability === "Available now" && fl.availability !== "Available now") return false;
             if (f.minRating > 0 && st.avgRating < f.minRating) return false;
-            if (fl.rate > f.maxRate) return false;
-            if (f.language !== "Any" && !(fl.languages || []).includes(f.language)) return false;
+            if (f.maxRate < 4000 && fl.rate > f.maxRate) return false;
+            if (f.language !== "Any" && !(fl.languages || []).some(l=>l.toLowerCase()===f.language.toLowerCase())) return false;
             return true;
           })
           .sort((a, b) => {
@@ -2379,14 +2486,14 @@
         const gridEl = document.getElementById("mktFreelancerResults");
         const rateLbl = document.getElementById("mktMaxRateLbl");
         if (countEl) countEl.textContent = `${matches.length} freelancer${matches.length === 1 ? "" : "s"} ${matches.length === 1 ? "matches" : "match"}`;
-        if (rateLbl) rateLbl.textContent = `${inr(state.filters.maxRate)}/hr`;
+        if (rateLbl) rateLbl.textContent = state.filters.maxRate>=4000?"Any rate":`${inr(state.filters.maxRate)}/hr`;
         if (gridEl) gridEl.innerHTML = buildFreelancerCardsHTML(matches);
       }
 
       function renderMarketplace() {
         const root = document.getElementById("marketplaceContainer");
         const isClient = state.role === "client";
-        const myMktId = isClient ? "cl-1" : "fl-1";
+        const myMktId = marketId();
 
         // 1. CLIENT: FIND FREELANCER
         if (isClient && state.navPage === "find") {
@@ -2414,7 +2521,7 @@
                   </div>
                   <input type="text" data-filter-input="search" value="${esc(f.search)}" placeholder="Search name or skill..." class="input-editorial w-full rounded-xl px-3 py-2 text-[13px]" />
                   <div>
-                    <div class="flex justify-between mono text-[10px] uppercase mb-1" style="color:var(--ink-muted);"><span>Max Rate</span><span id="mktMaxRateLbl" style="color:var(--ink-primary);">${inr(f.maxRate)}/hr</span></div>
+                    <div class="flex justify-between mono text-[10px] uppercase mb-1" style="color:var(--ink-muted);"><span>Max Rate</span><span id="mktMaxRateLbl" style="color:var(--ink-primary);">${f.maxRate>=4000?"Any rate":inr(f.maxRate)+"/hr"}</span></div>
                     <input type="range" min="800" max="4000" step="100" value="${f.maxRate}" data-filter-range="maxRate" class="w-full accent-[#1A3B1E]" />
                   </div>
                   <select data-filter-select="availability" class="input-editorial w-full rounded-xl px-3 py-2 text-[12.5px]">
@@ -2493,10 +2600,10 @@
 
         // 3. FREELANCER: DASHBOARD
         if (!isClient && state.navPage === "dashboard") {
-          const me = getMktUser("fl-1");
-          const st = flStats("fl-1");
+          const me = getMktUser(marketId());
+          const st = flStats(marketId());
           const activeProjs = st.all.filter(p => p.status !== "Completed");
-          const pendReqs = state.mkt.requests.filter(r => r.freelancerId === "fl-1" && ["Pending", "Countered"].includes(r.status));
+          const pendReqs = state.mkt.requests.filter(r => r.freelancerId === marketId() && ["Pending", "Countered"].includes(r.status));
           root.innerHTML = `
             <div class="page-animate space-y-6">
               <div class="flex flex-wrap items-end justify-between gap-2">
@@ -2521,7 +2628,7 @@
                   <h2 class="serif text-[20px] font-extrabold">Pending Requests (${pendReqs.length})</h2>
                   ${pendReqs.map(r => {
                     const last = r.offers[r.offers.length - 1];
-                    return `<div class="rounded-2xl border p-4" style="border-color:var(--border-hairline);background:var(--bg-subtle);"><div class="flex justify-between font-bold text-[14px] mb-1"><span>${esc(r.title)}</span><span style="color:var(--confirmed-text);">${inr(last.amount)}</span></div><div class="flex gap-1.5 mt-2"><button type="button" data-action="accept-req" data-id="${esc(r.id)}" class="btn-navy px-3 py-1 text-[11.5px]">Accept</button><button type="button" data-action="nav" data-page="requests" class="btn-pill-outline px-3 py-1 text-[11.5px]">Negotiate</button></div></div>`;
+                    return `<div class="rounded-2xl border p-4" style="border-color:var(--border-hairline);background:var(--bg-subtle);"><div class="flex justify-between font-bold text-[14px] mb-1"><span>${esc(r.title)}</span><span style="color:var(--confirmed-text);">${inr(last.amount)}</span></div><div class="flex gap-1.5 mt-2"><button type="button" data-action="accept-req" ${last.role===state.role?"disabled":""} data-count="${r.offers.length}" data-id="${esc(r.id)}" class="btn-navy px-3 py-1 text-[11.5px]">Accept</button><button type="button" data-action="nav" data-page="requests" class="btn-pill-outline px-3 py-1 text-[11.5px]">Negotiate</button></div></div>`;
                   }).join("") || `<p class="text-[13px]" style="color:var(--ink-muted);">No pending requests.</p>`}
                 </div>
               </div>
@@ -2559,11 +2666,11 @@
                     </div>
                     ${active ? `
                       <div class="pt-3 border-t flex flex-wrap items-center gap-2" style="border-color:var(--border-hairline);">
-                        ${canAccept ? `<button type="button" data-action="accept-req" data-id="${esc(r.id)}" class="btn-navy px-4 py-2 text-[12px]">Accept ${inr(last.amount)} &amp; Lock Price ✓</button>` : `<span class="mono text-[11px] px-3 py-1 rounded-full pill-OutOfScope">Waiting for response</span>`}
-                        <input id="cntAmt_${esc(r.id)}" type="number" min="500" value="${last.amount}" class="input-editorial w-28 rounded-xl px-3 py-1.5 text-[12.5px]" />
+                        ${canAccept ? `<button type="button" data-action="accept-req" data-count="${r.offers.length}" data-id="${esc(r.id)}" class="btn-navy px-4 py-2 text-[12px]">Accept ${inr(last.amount)} &amp; Lock Price ✓</button>` : `<span class="mono text-[11px] px-3 py-1 rounded-full pill-OutOfScope">Waiting for response</span>`}
+                        ${canAccept ? `<input id="cntAmt_${esc(r.id)}" type="number" min="500" value="${last.amount}" class="input-editorial w-28 rounded-xl px-3 py-1.5 text-[12.5px]" />
                         <input id="cntNote_${esc(r.id)}" type="text" placeholder="Counter note..." class="input-editorial flex-1 min-w-[140px] rounded-xl px-3 py-1.5 text-[12.5px]" />
-                        <button type="button" data-action="counter-req" data-id="${esc(r.id)}" class="btn-pill-outline px-3.5 py-1.5 text-[12px]">Counter</button>
-                        <button type="button" data-action="decline-req" data-id="${esc(r.id)}" class="btn-pill-outline px-3.5 py-1.5 text-[12px]" style="color:var(--missing-text);">Decline</button>
+                        <button type="button" data-action="counter-req" data-count="${r.offers.length}" data-id="${esc(r.id)}" class="btn-pill-outline px-3.5 py-1.5 text-[12px]">Counter</button>` : ""}
+                        <button type="button" data-action="decline-req" data-id="${esc(r.id)}" class="btn-pill-outline px-3.5 py-1.5 text-[12px]" style="color:var(--missing-text);">${isClient?"Withdraw":"Decline"}</button>
                       </div>
                     ` : ""}
                   </div>
@@ -2604,7 +2711,7 @@
                       <div class="text-[22px] font-extrabold">${inr(p.agreedPrice)}</div>
                     </div>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      ${(p.milestones || []).map(m => `<div class="rounded-xl border p-3 flex justify-between items-center" style="border-color:var(--border-hairline);background:var(--bg-subtle);"><div><div class="text-[12.5px] font-bold">${esc(m.title)}</div><div class="mono text-[11px]" style="color:var(--ink-muted);">${inr(m.amount)}</div></div><button type="button" data-action="toggle-ms" data-pid="${esc(p.id)}" data-mid="${esc(m.id)}" class="status-pill-modern border-none cursor-pointer ${m.status === "Completed" ? "pill-Confirmed" : "pill-Unclear"}"><span>${esc(m.status)}</span></button></div>`).join("")}
+                      ${(p.milestones || []).map(m => `<div class="rounded-xl border p-3 flex justify-between items-center" style="border-color:var(--border-hairline);background:var(--bg-subtle);"><div><div class="text-[12.5px] font-bold">${esc(m.title)}</div><div class="mono text-[11px]" style="color:var(--ink-muted);">${inr(m.amount)}</div></div><button type="button" data-action="toggle-ms" ${p.status==="Completed"?"disabled":""} data-next="${m.status==="Completed"?"In Progress":"Completed"}" data-pid="${esc(p.id)}" data-mid="${esc(m.id)}" class="status-pill-modern border-none cursor-pointer ${m.status === "Completed" ? "pill-Confirmed" : "pill-Unclear"}"><span>${esc(m.status)}</span></button></div>`).join("")}
                     </div>
                     <div class="pt-3 border-t flex flex-wrap justify-between gap-2" style="border-color:var(--border-hairline);">
                       <div class="flex flex-wrap gap-2">
@@ -2671,7 +2778,7 @@
 
         // 7. FREELANCER: EARNINGS
         if (!isClient && state.navPage === "earnings") {
-          const mine = state.mkt.projects.filter(p => p.freelancerId === "fl-1" && (state.earningsYear === "All" || (p.createdAt || "").startsWith(state.earningsYear)));
+          const mine = state.mkt.projects.filter(p => p.freelancerId === marketId() && (state.earningsYear === "All" || (p.createdAt || "").startsWith(state.earningsYear)));
           const rec = mine.filter(p => p.paymentStatus === "Paid").reduce((s, p) => s + p.agreedPrice, 0);
           const due = mine.filter(p => p.paymentStatus !== "Paid").reduce((s, p) => s + p.agreedPrice, 0);
           const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -2683,8 +2790,7 @@
               <div class="flex flex-wrap items-end justify-between gap-2">
                 <div><div class="mono text-[11px] uppercase tracking-[0.14em]" style="color:var(--gold-ochre);">FINANCES</div><h1 class="serif text-[32px] font-extrabold">Earnings</h1></div>
                 <select data-change="earnings-year" class="input-editorial rounded-full px-4 py-2 text-[12.5px] font-semibold">
-                  <option value="2026" ${state.earningsYear === "2026" ? "selected" : ""}>2026</option>
-                  <option value="2025" ${state.earningsYear === "2025" ? "selected" : ""}>2025</option>
+                  ${[...new Set(mine.concat(state.mkt.projects).map(p=>p.createdAt?.slice(0,4)).filter(y=>/^\d{4}$/.test(y)))].sort().reverse().map(y=>`<option value="${y}" ${state.earningsYear===y?"selected":""}>${y}</option>`).join("")}
                   <option value="All" ${state.earningsYear === "All" ? "selected" : ""}>All Years</option>
                 </select>
               </div>
@@ -2706,8 +2812,8 @@
 
         // 8. FREELANCER: RATE AND LIMIT (Hourly Rate, Auto-Busy Limit + Client Ratings)
         if (!isClient && state.navPage === "rate-limit") {
-          const me = getMktUser("fl-1");
-          const st = flStats("fl-1");
+          const me = getMktUser(marketId());
+          const st = flStats(marketId());
           root.innerHTML = `
             <div class="page-animate space-y-6">
               <div><div class="mono text-[11px] uppercase tracking-[0.14em]" style="color:var(--gold-ochre);">PRICING, CAPACITY &amp; REPUTATION</div><h1 class="serif text-[32px] font-extrabold">Rate and Limit</h1></div>
@@ -2747,7 +2853,7 @@
 
       function maybeRecordVersion() {
         const sig = JSON.stringify({
-          t: state.brief.title,
+          t: state.brief.title,source:state.brief.message,
           i: state.brief.items.map(x => [x.id, x.title, x.detail, x.status, !!x.checked, x.client_answer || ""])
         });
         if (!Array.isArray(state.brief.versions)) state.brief.versions = [];
@@ -2756,7 +2862,7 @@
         state.brief.versions.unshift({
           id: "v-" + Date.now(),
           at: new Date().toISOString(),
-          title: state.brief.title,
+          title: state.brief.title, source:state.brief.message,
           items: JSON.parse(JSON.stringify(state.brief.items)),
           sig
         });
@@ -2912,6 +3018,7 @@
               ${label("Professional title")}<input id="acTitle" maxlength="80" required value="${esc(p.title || "")}" class="${inputCls}" placeholder="e.g., Full-stack developer" />
               ${label(`Skills (choose up to ${PROFILE_SKILLS_MAX})`)}<div class="mb-3">${skills}</div>
               ${label("Short bio")}<textarea id="acBio" maxlength="300" rows="3" class="${inputCls}">${esc(p.bio || "")}</textarea>
+              ${label("Languages (comma separated)")}<input id="acLanguages" class="${inputCls}" value="${esc((p.languages||[]).join(", "))}" placeholder="English, Hindi, Hinglish" />
               ${label("Experience level")}<select id="acExp" class="${inputCls}">${EXPERIENCE_LEVELS.map(x => `<option ${p.experience === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>
               ${label("Portfolio link (optional)")}<input id="acPortfolio" type="url" value="${esc(p.portfolio || "")}" class="${inputCls}" placeholder="https://" />
               ${label("GitHub link (optional)")}<input id="acGithub" type="url" value="${esc(p.github || "")}" class="${inputCls}" placeholder="https://github.com/..." />
@@ -3176,7 +3283,9 @@
         state.brief.step = state.role === "client" ? 3 : 1;
         if (optionalProjectCode && !await loadBriefByCode(optionalProjectCode)) showToast("Shared project was not found.");
         closeModals();
-        await syncMarketplaceFromServer();
+        if(!state.user.demo && !state.brief.revision)clearSample();
+        restoreTyping();
+        if(!state.user.demo || !state.mkt.users.some(u=>u.id==="fl-1"))await activateMarket();
         renderApp();
       }
 
@@ -3264,7 +3373,8 @@
           const isGoogle = act === "auth-google";
           const code = act === "enter-guest" ? "" : document.getElementById("loginProjectCodeInput")?.value.trim() || "";
           let user = { id: role === "client" ? "cl-1" : "fl-1", name: isGoogle ? (role === "client" ? "Google Client" : "Google Freelancer") : (role === "client" ? "Rohan Mehta" : "Aarav Deshmukh"), email: role === "client" ? "rohan@mehtabakes.in" : "aarav@deshmukh.dev" };
-          if (backend.available) {
+          if(isGoogle && !backend.available){showToast("Sign-in needs the server.");return;}
+          if (isGoogle && backend.available) {
             const res = await apiRequest(isGoogle ? "/api/auth/google" : "/api/auth/guest", { method: "POST", body: { role } });
             if (res?.redirect && isGoogle) { location.assign(res.redirect); return; }
             if (isGoogle && !res?.user) { showToast(res?.__error || "Google sign-in is unavailable."); return; }
@@ -3309,8 +3419,11 @@
           return;
         }
         if (act === "sign-out") {
-          if (backend.available) await apiRequest("/api/auth/logout", { method: "POST" });
-          state.isLoggedIn = false;
+          if (backend.available&&!state.user.demo){
+            const result=await apiRequest("/api/auth/logout",{method:"POST"});
+            if(!result?.ok){showToast("Could not sign out. Retry when connected.");return;}
+          }
+          resetMarket(); state.isLoggedIn = false;
           Object.assign(state.brief, { projectId: newProjectId(), revision: 0, title: PRESETS.shop.label, message: PRESETS.shop.message,
             items: localAnalyzeMessage(PRESETS.shop.message), snapshots: [], versions: [], changeRequests: [], activity: [], attachments: [], approvedVersion: 0, approvalNote: "" });
           sessionStorage.removeItem("br-demo");
@@ -3324,7 +3437,7 @@
         if (act === "switch-role-quick") {
           if (!state.user?.demo || state.brief.revision) { showToast("Sign out to use a different account role."); return; }
           const next = state.role === "client" ? "freelancer" : "client";
-          await enterWorkspace(next, { id: next === "client" ? "cl-1" : "fl-1", name: next === "client" ? "Rohan Mehta" : "Aarav Deshmukh", email: next === "client" ? "rohan@mehtabakes.in" : "aarav@deshmukh.dev" });
+          await enterWorkspace(next, { demo:true, id: next === "client" ? "cl-1" : "fl-1", name: next === "client" ? "Rohan Mehta" : "Aarav Deshmukh", email: next === "client" ? "rohan@mehtabakes.in" : "aarav@deshmukh.dev" });
           showToast(`Switched to ${next} portal`);
           return;
         }
@@ -3335,7 +3448,10 @@
         // Notifications
         if (act === "mark-all-notifs") {
           state.mkt.notifications.forEach(n => { if (n.role === state.role) n.read = true; });
-          if (backend.marketplaceAvailable) await apiRequest("/api/marketplace/notifications/read", { method: "POST", body: { role: state.role } });
+          if(backend.marketplaceAvailable){
+            const result=await apiRequest("/api/marketplace/notifications/read",{method:"POST",body:{}});
+            if(result?.state)state.mkt=result.state;else {await syncMarketplaceFromServer();showToast("Could not update notifications.");}
+          }
           renderChrome();
           return;
         }
@@ -3343,7 +3459,11 @@
           const id = btn.getAttribute("data-id");
           const n = state.mkt.notifications.find(x => x.id === id);
           if (n) n.read = true;
-          if (backend.marketplaceAvailable) await apiRequest("/api/marketplace/notifications/read", { method: "POST", body: { id } });
+          if (backend.marketplaceAvailable){
+            const result=await apiRequest("/api/marketplace/notifications/read",{method:"POST",body:{id}});
+            if(result?.state)state.mkt=result.state;else if(n)n.read=false;
+          }
+          if(n?.threadId)state.activeThreadId=n.threadId;
           document.getElementById("mktNotifDropdown")?.classList.add("hidden");
           state.navPage = btn.getAttribute("data-page") || "home";
           renderWorkspace();
@@ -3363,19 +3483,35 @@
           return;
         }
         if (act === "new-brief") {
+          if(state.analyzing)return;
+          if(state.brief.message && state.brief.revision && !await saveBriefEverywhere()){showToast(state.saveReason);return;}
+          clearSample();state.brief.step=1;
           state.navPage = "home"; renderWorkspace(); goToStep(1);
           setTimeout(() => document.getElementById("briefMsgTextarea")?.focus(), 80);
           return;
         }
-        if (act === "clear-message") { state.brief.message = ""; renderBriefWorkspace(); return; }
+        if (act === "rename-brief") {
+          if (state.role !== "freelancer") return;
+          const title = window.prompt("Project title", state.brief.title)?.trim();
+          if (!title || title === state.brief.title) return;
+          if (title.length > 100) { showToast("Use up to 100 characters for the project title."); return; }
+          state.brief.title = title;state.brief.autoTitle="";
+          const saved = await saveBriefEverywhere();
+          renderBriefWorkspace();
+          showToast(saved ? "Project title saved." : state.saveReason);
+          return;
+        }
+        if (act === "clear-message") { state.brief.message = "";localStorage.removeItem(STORAGE_KEYS.draft); renderBriefWorkspace(); return; }
         if (act === "save-shared-project") {
           state.brief.message = document.getElementById("briefMsgTextarea")?.value ?? state.brief.message;
+          if(!state.brief.message.trim()){showToast("Paste a message first.");return;}
+          if(!state.brief.title){state.brief.title=state.brief.message.trim().slice(0,70);state.brief.autoTitle=state.brief.title;}
           if (!await saveBriefEverywhere()) { showToast(state.saveReason); return; }
           showToast(`Shared project ${state.brief.projectId} saved!`);
           return;
         }
         if (act === "run-analyze") {
-          const msg = (document.getElementById("briefMsgTextarea")?.value || state.brief.message || "").trim();
+          const msg = (document.getElementById("briefMsgTextarea")?.value ?? state.brief.message ?? "").trim();
           if (!msg) { showToast("Please paste a client message first."); return; }
           await runAnalyzeFlow(msg);
           return;
@@ -3420,8 +3556,8 @@
           const it = state.brief.items.find(x => x.id === id);
           if (it && ans) {
             it.client_answer = ans;
-            if (state.role !== "client") { it.checked = true; it.status = "Confirmed"; }
-            await saveBriefEverywhere();
+            it.checked=true;it.status="Confirmed";
+            if(!await saveBriefEverywhere()){showToast(state.saveReason);return;}
             renderBriefWorkspace();
             showToast(state.role === "client" ? "Answer synced to freelancer!" : `Settled "${it.title}"`);
           }
@@ -3431,7 +3567,7 @@
           let count = 0;
           state.brief.items.forEach(it => {
             const el = document.getElementById("qAns_" + it.id);
-            if (el && el.value.trim()) { it.client_answer = el.value.trim(); count++; }
+            if (el && el.value.trim()) { it.client_answer = el.value.trim(); it.checked=true;it.status="Confirmed";count++; }
           });
           if (!count) { showToast("Enter at least one answer first."); return; }
           if (!await saveBriefEverywhere()) { showToast(state.saveReason); return; }
@@ -3447,44 +3583,46 @@
         if (act === "merge-bulk-reply") {
           const reply = (document.getElementById("bulkReplyInput")?.value || "").trim();
           if (!reply) return;
-          const openFields = state.brief.items.filter(i => !i.checked).map(i => ({ id: i.id, title: i.title }));
+          const openFields = state.brief.items.filter(i => !i.checked && !i.client_answer && i.question && ["Missing", "Unclear"].includes(i.status)).map(i => ({ id: i.id, title: i.title }));
           let updates = [];
           if (backend.available) {
             const res = await apiRequest("/api/merge-reply", { method: "POST", body: { reply, fields: openFields } });
             if (res && Array.isArray(res.updates)) updates = res.updates;
           }
-          if (!updates.length) {
-            const sents = reply.split(/[.!?\n]+/).map(s => s.trim()).filter(Boolean);
-            openFields.forEach(f => {
-              const ws = f.title.toLowerCase().split(/\W+/).filter(w => w.length > 3);
-              const hit = sents.find(s => ws.some(w => s.toLowerCase().includes(w)));
-              if (hit) updates.push({ id: f.id, answer: hit });
+          if (!backend.available) {
+            const extracted = localAnalyzeMessage(reply);
+            updates = openFields.flatMap(field => {
+              const hit = extracted.find(item => item.id === field.id && item.status === "Confirmed");
+              return hit ? [{ id: field.id, answer: hit.quote }] : [];
             });
           }
           updates.forEach(u => {
             const it = state.brief.items.find(x => x.id === u.id);
             if (it) { it.client_answer = u.answer; it.checked = true; it.status = "Confirmed"; }
           });
-          await saveBriefEverywhere();
+          if(!await saveBriefEverywhere()){showToast(state.saveReason);return;}
           renderBriefWorkspace();
-          showToast(updates.length ? `Merged ${updates.length} item(s) ✓` : "No direct keyword matches found.");
+          showToast(updates.length ? `Merged ${updates.length} item(s) ✓` : "No matching answers found.");
           return;
         }
         if (act === "copy-portal-link") {
           if (state.user?.demo && !state.brief.revision) { showToast("Sign in to create a shareable client link."); return; }
           if (!await saveBriefEverywhere()) { showToast(state.saveReason); return; }
           const url = `${window.location.origin}${window.location.pathname}?project=${encodeURIComponent(state.brief.projectId)}`;
-          copyTextSafe(url);
+          if (!await copyTextSafe(url)) { showToast("Could not copy the client link."); return; }
           showToast(`Copied link (${state.brief.projectId})!`);
           return;
         }
         if (act === "share-whatsapp") {
-          const qs = state.brief.items.filter(i => !i.checked).map((i, idx) => `${idx + 1}. ${i.question}`).join("\n");
+          if(state.role!=="client" && !state.brief.items.some(i=>i.published_to_client&&!i.checked&&i.question&&!i.client_answer&&["Unclear","Missing"].includes(i.status))){
+            showToast("Select an open question to share first.");return;
+          }
+          const qs = state.brief.items.filter(i => i.published_to_client && !i.checked && i.question && !i.client_answer && ["Unclear","Missing"].includes(i.status)).map((i, idx) => `${idx + 1}. ${i.question}`).join("\n");
           window.open(`https://wa.me/?text=${encodeURIComponent(`BriefReady (${state.brief.projectId}):\n\n${qs || buildClientReplyText()}`)}`, "_blank", "noopener,noreferrer");
           return;
         }
         if (act === "set-tone") { state.brief.replyTone = btn.getAttribute("data-tone"); renderBriefWorkspace(); return; }
-        if (act === "copy-brief-reply") { copyTextSafe(buildClientReplyText()); showToast("Copied client reply!"); return; }
+        if (act === "copy-brief-reply") { showToast(await copyTextSafe(buildClientReplyText()) ? "Copied client reply!" : "Could not copy the client reply."); return; }
         if (act === "send-for-approval") {
           const b = state.brief;
           if (!b.items.length || b.items.some(item => item.contradiction && !item.client_answer && item.status !== "Out of scope")) {
@@ -3495,7 +3633,7 @@
           }
           const snapshot = { version: b.snapshots.length + 1, at: new Date().toISOString(), title: b.title,
             items: JSON.parse(JSON.stringify(b.items)), source: b.message };
-          if (JSON.stringify(b.snapshots.at(-1)?.items) === JSON.stringify(snapshot.items) && b.snapshots.at(-1)?.source === snapshot.source) {
+          if (JSON.stringify(b.snapshots.at(-1)?.items) === JSON.stringify(snapshot.items) && b.snapshots.at(-1)?.source === snapshot.source && b.snapshots.at(-1)?.title === snapshot.title) {
             showToast("This version is already available to the client."); return;
           }
           b.snapshots.push(snapshot);
@@ -3581,12 +3719,27 @@
         if (act === "export-pdf") {
           const w = window.open("", "_blank");
           if (!w) { showToast("Allow pop-ups to export the PDF."); return; }
-          const body = esc(approvedText() || `${state.brief.title} (${state.brief.projectId})\n\n${buildClientReplyText()}`);
+          const body = esc(`${state.brief.title} (${state.brief.projectId})\n\n${buildClientReplyText()}`);
           w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(state.brief.title)}</title><style>body{font-family:Georgia,serif;max-width:720px;margin:40px auto;color:#111;white-space:pre-wrap;line-height:1.5}</style></head><body>${body}</body></html>`);
           w.document.close();
           w.focus();
           w.print();
           showToast("In the print dialog, choose “Save as PDF”.");
+          return;
+        }
+
+        if (act === "export-txt" || act === "export-md") {
+          const markdown = act === "export-md";
+          const title = state.brief.title;
+          const content = title + "\n\n" + buildClientReplyText();
+          const url = URL.createObjectURL(new Blob([markdown ? "# " + content : content], {
+            type: markdown ? "text/markdown;charset=utf-8" : "text/plain;charset=utf-8"
+          }));
+          const anchor = Object.assign(document.createElement("a"), {
+            href: url, download: "briefready-" + state.brief.projectId + (markdown ? ".md" : ".txt")
+          });
+          anchor.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
           return;
         }
 
@@ -3596,7 +3749,7 @@
           a.href = URL.createObjectURL(new Blob([content], { type: "application/json" }));
           a.download = `briefready-${state.brief.projectId}.json`;
           a.click();
-          showToast("Project data downloaded (JSON).");
+          setTimeout(() => URL.revokeObjectURL(a.href), 1000);
           return;
         }
 
@@ -3606,11 +3759,11 @@
           if (!cr || cr.status !== "Pending") return;
           cr.status = dec;
           if (dec === "Accepted") {
-            state.brief.items.push({ id: "sc-" + Date.now(), title: "Accepted scope change", detail: cr.addition, rationale: cr.reason, quote: "", status: "Confirmed", checked: true, question: "" });
+            state.brief.items.push({ id: "sc-" + Date.now(), title: "Accepted scope change", detail: cr.addition, client_answer:cr.addition, rationale: cr.reason, quote: "", status: "Confirmed", checked: true, question: "" });
           }
           logActivity(`Client ${dec.toLowerCase()} the scope change: ${cr.addition}`);
           addNotification("freelancer", `Client ${dec.toLowerCase()} the scope change: ${cr.addition}`);
-          await saveBriefEverywhere();
+          if(!await saveBriefEverywhere()){showToast(state.saveReason);return;}
           renderBriefWorkspace();
           showToast(`Scope change ${dec.toLowerCase()}`);
           return;
@@ -3653,29 +3806,20 @@
           if (!v) return;
           state.brief.items = JSON.parse(JSON.stringify(v.items));
           state.brief.title = v.title || state.brief.title;
+          state.brief.message=v.source??state.brief.message;
           state.brief.compareId = "";
           logActivity("Restored an earlier version from " + new Date(v.at).toLocaleString());
-          await saveBriefEverywhere();
+          if(!await saveBriefEverywhere()){showToast(state.saveReason);return;}
           renderBriefWorkspace();
           showToast("Version restored. The version you replaced is still in history.");
           return;
         }
 
-        if (act === "download-brief") {
-          const ext = btn.getAttribute("data-ext") === "md" ? "md" : "txt";
-          const content = `# ${state.brief.title} (${state.brief.projectId})\n\n${buildClientReplyText()}`;
-          const a = document.createElement("a");
-          a.href = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" }));
-          a.download = `briefready-${state.brief.projectId}.${ext}`;
-          a.click();
-          showToast(`Downloaded .${ext}`);
-          return;
-        }
         if (act === "save-brief-snapshot") {
           let hist = [];
           try { hist = JSON.parse(localStorage.getItem(STORAGE_KEYS.history) || "[]"); } catch {}
-          hist.unshift({ ...buildSharedBundle(), savedAt: todayISO() });
-          try { localStorage.setItem(STORAGE_KEYS.history, JSON.stringify(hist.slice(0, 20))); } catch {}
+          hist=hist.filter(h=>h.project?.id!==state.brief.projectId);hist.unshift({ ...buildSharedBundle(), savedAt: todayISO() });
+          try { localStorage.setItem(STORAGE_KEYS.history, JSON.stringify(hist)); } catch {showToast("Storage full. Could not save.");return;}
           renderSavedHistoryInDrawer();
           showToast("Saved brief to history ✓");
           return;
@@ -3684,7 +3828,7 @@
           try {
             const hist = JSON.parse(localStorage.getItem(STORAGE_KEYS.history) || "[]");
             const item = hist[Number(btn.getAttribute("data-idx"))];
-            if (item) { applySharedBundle(item); closeModals(); state.navPage = "home"; renderWorkspace(); showToast("Loaded saved brief"); }
+            if (item) { if(!item.revision || !await loadBriefByCode(item.project.id))applySharedBundle(item); closeModals(); state.navPage = "home"; renderWorkspace(); showToast("Loaded saved brief"); }
           } catch {}
           return;
         }
@@ -3715,13 +3859,14 @@
         }
         if (act === "start-chat") {
           const flId = btn.getAttribute("data-id");
-          let th = state.mkt.threads.find(t => t.clientId === "cl-1" && t.freelancerId === flId);
+          let th = state.mkt.threads.find(t => t.clientId === marketId() && t.freelancerId === flId);
           if (backend.marketplaceAvailable) {
-            const res = await apiRequest("/api/marketplace/threads", { method: "POST", body: { clientId: "cl-1", freelancerId: flId, title: "Pre-Hire Inquiry" } });
-            if (res && res.state) { state.mkt = res.state; th = res.thread; }
+            const res = await apiRequest("/api/marketplace/threads", { method: "POST", body: { clientId: marketId(), freelancerId: flId, title: "Pre-Hire Inquiry" } });
+            if(!res?.state){showToast(res?.__error||"Unable to save. Please retry.");return;}
+            state.mkt=res.state;th=res.thread;
           }
           if (!th) {
-            th = { id: "th-" + Date.now(), clientId: "cl-1", freelancerId: flId, projectId: null, title: "Pre-Hire Inquiry", messages: [] };
+            th = { id: "th-" + Date.now(), clientId: marketId(), freelancerId: flId, projectId: null, title: "Pre-Hire Inquiry", messages: [] };
             state.mkt.threads.unshift(th);
           }
           state.activeThreadId = th.id;
@@ -3733,6 +3878,7 @@
           const p = state.mkt.projects.find(x => x.id === btn.getAttribute("data-id"));
           if (p) {
             let th = state.mkt.threads.find(t => t.projectId === p.id);
+            if(!th&&backend.marketplaceAvailable){showToast("Conversation unavailable.");return;}
             if (!th) { th = { id: "th-" + Date.now(), clientId: p.clientId, freelancerId: p.freelancerId, projectId: p.id, title: p.title, messages: [] }; state.mkt.threads.unshift(th); }
             state.activeThreadId = th.id;
             state.navPage = "messages";
@@ -3743,6 +3889,11 @@
         if (act === "open-proj-brief") {
           const p = state.mkt.projects.find(x => x.id === btn.getAttribute("data-id"));
           if (p) {
+            if(backend.marketplaceAvailable){
+              if(!await loadBriefByCode(p.id)){showToast("Could not open this project.");return;}
+              state.brief.step=state.role==="client"?3:2;
+              state.navPage="home";renderWorkspace();return;
+            }
             Object.assign(state.brief, { projectId: newProjectId(), revision: 0, snapshots: [], versions: [], changeRequests: [], activity: [], attachments: [], approvedVersion: 0, approvalNote: "" });
             state.brief.title = p.title;
             state.brief.message = p.rawMessage || PRESETS.shop.message;
@@ -3764,10 +3915,11 @@
           const note = (document.getElementById("cntNote_" + id)?.value || "").trim();
           if (amount < 500) { showToast("Enter at least ₹500"); return; }
           if (backend.marketplaceAvailable) {
-            const res = await apiRequest(`/api/marketplace/requests/${encodeURIComponent(id)}/counter`, { method: "POST", body: { amount, note, role: state.role } });
+            const res = await apiRequest(`/api/marketplace/requests/${encodeURIComponent(id)}/counter`, { method: "POST", body: { amount, note, offerCount:Number(btn.dataset.count) } });
             if (res === null) { showToast("Server unreachable. Nothing was saved. Please try again."); return; }
             if (res && res.__error) { showToast(res.__error); return; }
-            if (res && res.state) state.mkt = res.state;
+            if(!res?.state){showToast(res?.__error||"Unable to save. Please retry.");return;}
+            state.mkt = res.state;
           } else {
             const r = state.mkt.requests.find(x => x.id === id);
             if (r) { r.status = "Countered"; r.offers.push({ by: state.role === "client" ? r.clientId : r.freelancerId, role: state.role, amount, note, at: "Just now" }); }
@@ -3779,10 +3931,11 @@
         if (act === "accept-req") {
           const id = btn.getAttribute("data-id");
           if (backend.marketplaceAvailable) {
-            const res = await apiRequest(`/api/marketplace/requests/${encodeURIComponent(id)}/accept`, { method: "POST", body: { role: state.role } });
+            const res = await apiRequest(`/api/marketplace/requests/${encodeURIComponent(id)}/accept`, { method: "POST", body: { offerCount:Number(btn.dataset.count) } });
             if (res === null) { showToast("Server unreachable. Nothing was saved. Please try again."); return; }
             if (res && res.__error) { showToast(res.__error); return; }
-            if (res && res.state) state.mkt = res.state;
+            if(!res?.state){showToast(res?.__error||"Unable to save. Please retry.");return;}
+            state.mkt = res.state;
           } else {
             const r = state.mkt.requests.find(x => x.id === id);
             if (r && ["Pending", "Countered"].includes(r.status)) {
@@ -3801,20 +3954,22 @@
           const id = btn.getAttribute("data-id");
           if (backend.marketplaceAvailable) {
             const res = await apiRequest(`/api/marketplace/requests/${encodeURIComponent(id)}/decline`, { method: "POST" });
-            if (res && res.state) state.mkt = res.state;
+            if(!res?.state){showToast(res?.__error||"Unable to save. Please retry.");return;}
+            state.mkt = res.state;
           } else {
             const r = state.mkt.requests.find(x => x.id === id);
-            if (r) r.status = "Declined";
+            if (r) r.status = state.role==="client"?"Withdrawn":"Declined";
           }
           renderWorkspace();
-          showToast("Request declined");
+          showToast(state.role==="client"?"Request withdrawn":"Request declined");
           return;
         }
         if (act === "toggle-ms") {
           const pid = btn.getAttribute("data-pid"), mid = btn.getAttribute("data-mid");
           if (backend.marketplaceAvailable) {
-            const res = await apiRequest(`/api/marketplace/projects/${encodeURIComponent(pid)}/milestone`, { method: "PATCH", body: { milestoneId: mid } });
-            if (res && res.state) state.mkt = res.state;
+            const res = await apiRequest(`/api/marketplace/projects/${encodeURIComponent(pid)}/milestone`, { method: "PATCH", body: { milestoneId: mid,status:btn.dataset.next } });
+            if(!res?.state){showToast(res?.__error||"Unable to save. Please retry.");return;}
+            state.mkt = res.state;
           } else {
             const p = state.mkt.projects.find(x => x.id === pid);
             const m = p && p.milestones.find(x => x.id === mid);
@@ -3828,7 +3983,8 @@
           if (backend.marketplaceAvailable) {
             const res = await apiRequest(`/api/marketplace/projects/${encodeURIComponent(pid)}/pay`, { method: "PATCH" });
             if (res === null) { showToast("Server unreachable. Payment status was not changed."); return; }
-            if (res && res.state) state.mkt = res.state;
+            if(!res?.state){showToast(res?.__error||"Unable to save. Please retry.");return;}
+            state.mkt = res.state;
           } else {
             const p = state.mkt.projects.find(x => x.id === pid);
             if (p) p.paymentStatus = "Paid";
@@ -3842,7 +3998,8 @@
           if (backend.marketplaceAvailable) {
             const res = await apiRequest(`/api/marketplace/projects/${encodeURIComponent(pid)}/complete`, { method: "PATCH", body: { role: state.role } });
             if (res === null) { showToast("Server unreachable. Completion was not saved."); return; }
-            if (res && res.state) state.mkt = res.state;
+            if(!res?.state){showToast(res?.__error||"Unable to save. Please retry.");return;}
+            state.mkt = res.state;
           } else {
             const p = state.mkt.projects.find(x => x.id === pid);
             if (p) {
@@ -3869,7 +4026,8 @@
             const res = await apiRequest(`/api/marketplace/reviews/${encodeURIComponent(id)}/reply`, { method: "POST", body: { reply } });
             if (res === null) { showToast("Server unreachable. Nothing was saved. Please try again."); return; }
             if (res && res.__error) { showToast(res.__error); return; }
-            if (res && res.state) state.mkt = res.state;
+            if(!res?.state){showToast(res?.__error||"Unable to save. Please retry.");return;}
+            state.mkt = res.state;
           } else {
             const r = state.mkt.reviews.find(x => x.id === id);
             if (r) r.freelancerReply = reply;
@@ -3892,6 +4050,10 @@
         const t = e.target;
         if (t.id === "briefMsgTextarea") {
           state.brief.message = t.value;
+          if(!state.user.demo && state.role==="freelancer"){
+            try {localStorage.setItem(STORAGE_KEYS.draft,JSON.stringify({message:t.value,id:state.brief.projectId,revision:state.brief.revision||0}));}
+            catch{showToast("Device storage full. Save your draft on the server.");}
+          }
           const cc = document.getElementById("briefCharCounter");
           if (cc) cc.textContent = `${t.value.length} / 8000 · ${countWords(t.value)} words`;
           const bar = document.getElementById("briefCharBar");
@@ -3947,17 +4109,22 @@
 
         if (t.id === "briefFileUploadInput" && t.files && t.files[0]) {
           const file = t.files[0];
+          if(!["image/png","image/jpeg","image/webp","application/pdf"].includes(file.type)){showToast("Choose PNG, JPG, WEBP or PDF.");return;}
           if (file.size > 5 * 1024 * 1024) { showToast("Max file size is 5 MB"); return; }
+          const targetProject=state.brief.projectId;
           const reader = new FileReader();
+          reader.onerror=()=>showToast("Unable to read the file.");
           reader.onload = async () => {
+            if(state.brief.projectId!==targetProject)return;
             let att = { label: file.name, url: String(reader.result || "") };
-            if (backend.available) {
-              const res = await apiRequest("/api/uploads", { method: "POST", body: { filename: file.name, mimeType: file.type, dataBase64: reader.result } });
+            if (backend.available && (!state.user.demo||state.brief.revision)) {
+              const res = await apiRequest("/api/uploads", { method: "POST", body: { projectId:state.brief.projectId,filename: file.name, mimeType: file.type, dataBase64: reader.result } });
               if (res?.url) att = { label: res.label || file.name, url: res.url };
               else if (!state.user?.demo || state.brief.revision) { showToast(res?.__error || "Upload unavailable."); return; }
             }
+            if(state.brief.projectId!==targetProject)return;
             state.brief.attachments.push(att);
-            await saveBriefEverywhere();
+            if(!await saveBriefEverywhere()){state.brief.attachments.pop();showToast(state.saveReason);return;}
             renderBriefWorkspace();
             showToast(`Uploaded ${file.name} ✓`);
           };
@@ -4041,7 +4208,7 @@
           state.brief.changeRequests.push({ id: "cr-" + Date.now(), addition, reason, cost, deadlineChange, status: "Pending", by: "freelancer" });
           logActivity(`Proposed a scope change: ${addition}`);
           addNotification("client", `New scope change proposal: ${addition}`);
-          await saveBriefEverywhere();
+          if(!await saveBriefEverywhere()){showToast(state.saveReason);return;}
           renderBriefWorkspace();
           showToast("Proposal sent to the client ✓");
           return;
@@ -4053,6 +4220,7 @@
           const profile = {};
           if (!isClient) {
             profile.title = v("acTitle");
+            profile.languages=v("acLanguages").split(",").map(x=>x.trim()).filter(Boolean);
             profile.skills = Array.from(document.querySelectorAll('#accountProfileForm input[type="checkbox"]:checked')).map(x => x.value);
             profile.bio = v("acBio");
             profile.experience = v("acExp");
@@ -4075,12 +4243,16 @@
           if (!validUrl(profile.portfolio) || !validUrl(profile.github) || !validUrl(profile.website)) return showAccountError("Links must start with https:// or http://.");
           if (!validPhone(profile.phone)) return showAccountError("Enter a valid phone number (10 to 13 digits).");
 
-          if (state.user?.demo) localStorage.setItem(profileKey(), JSON.stringify(profile));
-          else state.user.profile = profile;
-          if (backend.available) {
+          if (state.user?.demo) {
+            localStorage.setItem(profileKey(), JSON.stringify(profile));
+            if(!isClient)Object.assign(getMktUser(marketId()),{headline:profile.title,skills:profile.skills,bio:profile.bio,languages:profile.languages});
+          }
+
+          if (backend.marketplaceAvailable) {
             const res = await apiRequest("/api/marketplace/profile", { method: "PATCH", body: { userId: accountUserId(), profile } });
-            if (res === null) { showToast("Saved on this device. Server unreachable, so it is not synced yet."); closeModals(); return; }
-            if (res.__error) { showToast("Saved on this device. The server did not accept the profile yet."); closeModals(); return; }
+            if(!res?.state){showAccountError(res?.__error||"Could not save. Try again.");return;}
+            state.mkt=res.state; state.user.profile=profile;
+            renderWorkspace();
           }
           closeModals();
           showToast("Profile saved ✓");
@@ -4145,7 +4317,7 @@
           const title = document.getElementById("customItemTitle").value.trim();
           if (!title) return;
           state.brief.items.push({ id: "c-" + Date.now(), title, detail: "Custom requirement check.", rationale: "Added manually by freelancer.", quote: "", status: "Missing", checked: false, question: `Please confirm details for: ${title}`, published_to_client: true, is_blocker: false, client_answer: "" });
-          await saveBriefEverywhere();
+          if(!await saveBriefEverywhere()){showToast(state.saveReason);return;}
           renderBriefWorkspace();
           showToast("Added custom check");
           return;
@@ -4176,7 +4348,7 @@
           const budgetMax = Number(document.getElementById("mktReqMax").value);
           if (budgetMin > budgetMax) { showToast("Min Budget cannot exceed Max Budget"); return; }
           const payload = {
-            clientId: "cl-1",
+            clientId: marketId(),
             freelancerId: document.getElementById("mktReqFlId").value,
             title: document.getElementById("mktReqTitle").value.trim(),
             description: document.getElementById("mktReqDesc").value.trim(),
@@ -4187,9 +4359,10 @@
           };
           if (backend.marketplaceAvailable) {
             const res = await apiRequest("/api/marketplace/requests", { method: "POST", body: payload });
-            if (res && res.state) state.mkt = res.state;
+            if(!res?.state){showToast(res?.__error||"Unable to save. Please retry.");return;}
+            state.mkt = res.state;
           } else {
-            state.mkt.requests.unshift({ ...payload, id: "req-" + Date.now(), status: "Pending", offers: [{ by: "cl-1", role: "client", amount: payload.offer, note: "Initial offer", at: "Just now" }] });
+            state.mkt.requests.unshift({ ...payload, id: "req-" + Date.now(), status: "Pending", offers: [{ by: marketId(), role: "client", amount: payload.offer, note: "Initial offer", at: "Just now" }] });
           }
           closeModals();
           state.navPage = "requests";
@@ -4199,13 +4372,17 @@
         }
 
         if (f.id === "mktChatForm") {
+          if(f.dataset.sending)return;
           const text = document.getElementById("mktChatInput").value.trim();
           const th = state.mkt.threads.find(t => t.id === state.activeThreadId);
           if (!text || !th) return;
-          const senderId = state.role === "client" ? "cl-1" : "fl-1";
+          const senderId = marketId();
           if (backend.marketplaceAvailable) {
+            f.dataset.sending="yes";
             const res = await apiRequest(`/api/marketplace/threads/${encodeURIComponent(th.id)}/messages`, { method: "POST", body: { senderId, text } });
-            if (res && res.state) state.mkt = res.state;
+            delete f.dataset.sending;
+            if(!res?.state){showToast(res?.__error||"Unable to save. Please retry.");return;}
+            state.mkt = res.state;
           } else {
             th.messages.push({ id: "m-" + Date.now(), senderId, text, attachments: [], timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), readBy: [senderId] });
           }
@@ -4221,7 +4398,8 @@
             const res = await apiRequest("/api/marketplace/reviews", { method: "POST", body: { projectId, rating, text } });
             if (res === null) { showToast("Server unreachable. Nothing was saved. Please try again."); return; }
             if (res && res.__error) { showToast(res.__error); return; }
-            if (res && res.state) state.mkt = res.state;
+            if(!res?.state){showToast(res?.__error||"Unable to save. Please retry.");return;}
+            state.mkt = res.state;
           } else {
             const p = state.mkt.projects.find(x => x.id === projectId);
             if (p) state.mkt.reviews.unshift({ id: "rev-" + Date.now(), projectId, freelancerId: p.freelancerId, clientId: p.clientId, rating, text, freelancerReply: "", createdAt: todayISO() });
@@ -4233,12 +4411,13 @@
         }
 
         if (f.id === "rateLimitForm") {
-          const payload = { userId: "fl-1", rate: Number(document.getElementById("rlRate").value), maxActiveProjects: Number(document.getElementById("rlLimit").value), availability: document.getElementById("rlAvail").value };
-          if (backend.available) {
+          const payload = { userId: marketId(), rate: Number(document.getElementById("rlRate").value), maxActiveProjects: Number(document.getElementById("rlLimit").value), availability: document.getElementById("rlAvail").value };
+          if (backend.marketplaceAvailable) {
             const res = await apiRequest("/api/marketplace/profile", { method: "PATCH", body: payload });
-            if (res && res.state) state.mkt = res.state;
+            if(!res?.state){showToast(res?.__error||"Unable to save. Please retry.");return;}
+            state.mkt = res.state;
           } else {
-            const fl = getMktUser("fl-1");
+            const fl = getMktUser(marketId());
             fl.rate = payload.rate; fl.maxActiveProjects = payload.maxActiveProjects; fl.availability = payload.availability;
           }
           renderMarketplace();
@@ -4252,7 +4431,8 @@
           const reason = document.getElementById("mktSafetyReason").value;
           if (backend.marketplaceAvailable) {
             const res = await apiRequest("/api/marketplace/safety", { method: "POST", body: { targetId, type, reason } });
-            if (res && res.state) state.mkt = res.state;
+            if(!res?.state){showToast(res?.__error||"Unable to save. Please retry.");return;}
+            state.mkt = res.state;
           } else if (type === "block") {
             state.mkt.blockedIds.push(targetId);
           }
@@ -4289,12 +4469,11 @@
           if (health && health.ok) {
             backend.available = true;
             // Shared briefs are refreshed through the project link.
-            await syncMarketplaceFromServer();
             const me = await apiRequest("/api/auth/me");
             if (me && me.authenticated && me.user) {
               state.isLoggedIn = true;
               state.role = me.user.role === "client" ? "client" : "freelancer";
-              state.user = { id: me.user.id, name: me.user.user_metadata?.full_name || "Member", email: me.user.email || "" };
+              state.user = { id: me.user.id, verified:me.user.email_confirmed, name: me.user.user_metadata?.full_name || "Member", email: me.user.email || "" };
               state.brief.step = state.role === "client" ? 3 : 1;
               const latest = await apiRequest("/api/brief-projects");
               if (latest?.bundle) applySharedBundle(latest.bundle);
@@ -4307,8 +4486,8 @@
         if (urlProj) {
           if (await loadBriefByCode(urlProj)) {
             state.isLoggedIn = true;
-            state.role = "client";
-            state.user = { id: "cl-1", name: "Client reviewer", demo: true };
+            if(state.role!=="client" || state.user.demo)state.user = { id: "cl-1", name: "Client reviewer", demo: true };
+            state.role="client";
             state.brief.step = 3;
           } else showToast("Shared project was not found.");
         } else {
@@ -4324,6 +4503,8 @@
           } catch {}
         }
 
+        if(state.isLoggedIn && !state.user.demo && !state.brief.revision)clearSample();
+        if(state.isLoggedIn){restoreTyping();await activateMarket();}
         renderApp();
         window.BriefReadyMotion?.dataReady();
         const token = new URLSearchParams(location.search).get("reset");

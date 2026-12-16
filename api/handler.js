@@ -1,3 +1,4 @@
+const market = require('./market');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const { DatabaseSync } = require('node:sqlite');
@@ -43,6 +44,7 @@ function publicUser(user) {
 async function body(req) {
   if (req.body !== undefined) return typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
   let data = '';
+  req.setEncoding('utf8');
   for await (const chunk of req) {
     data += chunk;
     if (Buffer.byteLength(data) > 8000000) throw fail(413, 'Request too large.');
@@ -133,10 +135,10 @@ module.exports = async function handler(req, res) {
     }
     if (route === '/api/auth/me') return send(200, { authenticated: Boolean(signedIn), user: signedIn ? publicUser(signedIn) : null });
     if (route === '/api/analyze' && method === 'POST') {
-      const { message } = await body(req);
+      const { message, referenceDate } = await body(req);
       if (typeof message !== 'string' || !message.trim() || message.length > 8000) throw fail(400, 'Enter a client message of up to 8,000 characters.');
       const start = performance.now();
-      const result = await review(message);
+      const result = await review(message, { referenceDate });
       return send(200, { ...result, elapsedMs: performance.now() - start });
     }
     if (route === '/api/merge-reply' && method === 'POST') {
@@ -226,18 +228,30 @@ module.exports = async function handler(req, res) {
         return send(200, { user: publicUser(account) });
       }
     }
-    if (route === '/api/marketplace/profile' && method === 'PATCH') {
-      if (!signedIn) throw fail(401, 'Sign in to save your profile.');
-      const input = await body(req);
-      put('profile:' + signedIn.id, input.profile || input);
-      return send(200, { ok: true });
-    }
-    if (route === '/api/marketplace/profile' && method === 'GET') {
-      return send(200, { profile: signedIn ? get('profile:' + signedIn.id) : null });
+    if (route === '/api/events' || route.startsWith('/api/marketplace/')) {
+      if (!signedIn) throw fail(401,'Sign in to continue.');
+      if (route === '/api/events' && method === 'GET') {
+        return market.subscribe(signedIn.id,res,()=>session.until>Date.now() &&
+          get('session:'+digest(token)) && get('user:'+session.email)?.epoch===session.epoch);
+      }
+      const input = method==='GET' ? {} : await body(req);
+      if (!input || typeof input !== 'object') throw fail(400,'Invalid request.');
+      const db=database();
+      db.exec(method==='GET'?'BEGIN':'BEGIN IMMEDIATE');
+      let result;
+      try {
+        result=market.handle({route,method,input,user:signedIn,get,put,db,fail,analyze});
+        db.exec('COMMIT');
+      } catch(error) { db.exec('ROLLBACK'); throw error; }
+      for(const recipient of result.touched||[]) market.emit(recipient);
+      delete result.touched;
+      return send(200,result);
     }
     if (route === '/api/uploads' && method === 'POST') {
-      if (!signedIn) throw fail(401, 'Sign in to upload a shared file.');
       const input = await body(req);
+      const projectId=String(input.projectId||'').toUpperCase();
+      const project=/^[A-F0-9]{48}$/.test(projectId)&&get('brief:'+projectId);
+      if (!signedIn && !project) throw fail(401,'Open a shared brief or sign in to upload.');
       const type = input.mimeType;
       const signatures = {
         'image/png': bytes => bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')),
@@ -253,7 +267,7 @@ module.exports = async function handler(req, res) {
       if (bytes.length > 5 * 1024 * 1024 || !signatures[type](bytes)) throw fail(400, 'Upload a valid file up to 5 MB.');
       const id = random();
       const label = String(input.filename || 'attachment').slice(0, 160);
-      put('upload:' + id, { owner: signedIn.id, type, label, bytes: bytes.toString('base64') });
+      put('upload:' + id, { owner: signedIn?.id || project.owner, projectId, type, label, bytes: bytes.toString('base64') });
       return send(200, { label, url: '/api/uploads/' + id });
     }
     const attachment = route.match(/^\/api\/uploads\/([a-f0-9]{48})$/);
@@ -264,7 +278,7 @@ module.exports = async function handler(req, res) {
         'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(upload.label), 'Cache-Control': 'no-store' });
       return res.end(Buffer.from(upload.bytes, 'base64'));
     }
-    if (route === '/api/marketplace/state' || route === '/api/events') return send(200, {});
+
     if (route === '/api/brief-projects' && method === 'GET') {
       if (!signedIn) throw fail(401, 'Sign in to open your brief.');
       const lastId = get('latest:' + signedIn.id);
@@ -285,9 +299,17 @@ module.exports = async function handler(req, res) {
         const published = previous.snapshots.at(-1);
         const drafts = new Map(bundle.items.map(item => [item.id, item]));
         stored = { ...previous, project: { ...previous.project }, items: previous.items.map(item =>
-          item.published_to_client && typeof drafts.get(item.id)?.client_answer === 'string'
-            ? { ...item, client_answer: drafts.get(item.id).client_answer.slice(0, 4000) } : item),
+          item.published_to_client && !item.client_answer && !item.checked && item.status!=='Out of scope' && typeof drafts.get(item.id)?.client_answer === 'string' && drafts.get(item.id).client_answer.trim()
+            ? { ...item, checked:true, status:'Confirmed', client_answer: drafts.get(item.id).client_answer.trim().slice(0, 4000) } : item),
         changeRequests: [...previous.changeRequests] };
+        stored.attachments=[...(previous.attachments||[])];
+        for (const file of bundle.attachments||[]) {
+          if(stored.attachments.some(a=>a.url===file.url))continue;
+          const code=/^\/api\/uploads\/([a-f0-9]{48})$/.exec(file.url)?.[1];
+          const saved=code&&get('upload:'+code);
+          if(!saved||saved.projectId!==id.toUpperCase())throw fail(400,'Upload the file to this project.');
+          stored.attachments.push({label:saved.label,url:file.url});
+        }
         if (bundle.project.approved_version !== previous.project.approved_version) {
           if (!published || bundle.project.approved_version !== published.version || previous.project.approved_version >= published.version) throw fail(409, 'Select a published version to approve.');
           if (published.items.some(item => item.contradiction && !item.client_answer)) throw fail(409, 'Resolve conflicting details before approval.');
@@ -296,6 +318,15 @@ module.exports = async function handler(req, res) {
           stored.approval = { version: published.version, at: new Date().toISOString(), by: signedIn?.name || 'Client reviewer' };
         }
         for (const change of bundle.changeRequests || []) {
+          const proposal=stored.changeRequests.find(old=>old.id===change.id&&old.by==='freelancer'&&old.status==='Pending');
+          if(proposal&&['Accepted','Rejected'].includes(change.status)){
+            proposal.status=change.status;
+            if(change.status==='Accepted'){
+              if(stored.items.length>=100)throw fail(409,'This brief already contains 100 items.');
+              stored.items.push({id:'sc-'+random(),title:'Accepted scope change',status:'Confirmed',checked:true,
+                detail:proposal.addition,client_answer:proposal.addition,rationale:proposal.reason,question:'',quote:''});
+            }
+          }
           if (change.by === 'client' && change.status === 'Pending' && !stored.changeRequests.some(old => old.id === change.id)) {
             stored.changeRequests.push({ id: String(change.id).slice(0, 100), by: 'client', status: 'Pending',
               addition: String(change.addition).slice(0, 4000), reason: String(change.reason).slice(0, 4000) });
@@ -307,18 +338,29 @@ module.exports = async function handler(req, res) {
         stored.approval = previous.approval;
         const published = bundle.snapshots?.slice(previous.snapshots.length, previous.snapshots.length + 1) || [];
         if (published.some(snapshot => !validSnapshot(snapshot, previous.snapshots.length + 1))) throw fail(400, 'Invalid version snapshot.');
-        stored.snapshots = [...previous.snapshots, ...published];
+        stored.snapshots = [...previous.snapshots, ...published.map(snapshot => ({ ...snapshot, at: new Date().toISOString() }))];
       } else {
         stored.project.approved_version = 0;
         delete stored.approval;
         delete stored.approvalNote;
         if (bundle.snapshots.length > 1 || (bundle.snapshots[0] && !validSnapshot(bundle.snapshots[0], 1))) throw fail(400, 'Invalid version snapshot.');
-        stored.snapshots = bundle.snapshots;
+        stored.snapshots = bundle.snapshots.map(snapshot => ({ ...snapshot, at: new Date().toISOString() }));
       }
       stored.revision = (revision?.number || 0) + 1;
       const owner = revision?.owner || signedIn.id;
       put(key, { owner, number: stored.revision, bundle: stored });
       if (signedIn?.id === owner) put('latest:' + owner, id.toUpperCase());
+      if(owner!==signedIn?.id)market.emit(owner,'brief_updated',{projectId:id.toUpperCase(),revision:stored.revision});
+      const marketplace=get('market:v1');
+      const job=marketplace?.projects.find(p=>p.id===id.toUpperCase());
+      if(job && stored.project.title && stored.project.title!==job.title){
+        job.title=String(stored.project.title).slice(0,200);
+        const chat=marketplace.threads.find(t=>t.projectId===job.id);
+        if(chat)chat.title=job.title;
+        put('market:v1',marketplace);
+        market.emit(job.clientId);market.emit(job.freelancerId);
+      }
+      if(job&&job.clientId!==signedIn?.id)market.emit(job.clientId,'brief_updated',{projectId:job.id,revision:stored.revision});
       return send(200, { bundle: stored });
     }
     const match = route.match(/^\/api\/brief-projects\/([A-Fa-f0-9]{48})$/);

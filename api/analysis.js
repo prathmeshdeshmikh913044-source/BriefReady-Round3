@@ -1,7 +1,7 @@
 const { analyze } = require('../public/audit');
 
-async function review(message) {
-  const baseline = analyze(message);
+async function review(message, context) {
+  const baseline = analyze(message, context);
   const model = process.env.GEMINI_MODEL;
   const key = process.env.GEMINI_API_KEY;
   if (!key || !/^[\w.-]+$/.test(model || '')) return { items: baseline, mode: 'rules' };
