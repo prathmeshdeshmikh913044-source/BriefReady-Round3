@@ -1509,6 +1509,7 @@
             replyTone: state.brief.replyTone,
             approved_version: state.brief.approvedVersion
           },
+          partial: state.brief.partial,
           items: state.brief.items,
           attachments: state.brief.attachments,
           snapshots: state.brief.snapshots,
@@ -1521,6 +1522,7 @@
       function applySharedBundle(bundle) {
         if (!bundle || !bundle.project) return;
         state.brief.revision = bundle.revision || 0;
+        state.brief.partial = Boolean(bundle.partial);
         state.brief.approvalNote = bundle.approvalNote || "";
         state.brief.approval = bundle.approval || null;
         state.brief.projectId = bundle.project.id || state.brief.projectId;

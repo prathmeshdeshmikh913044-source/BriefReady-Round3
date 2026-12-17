@@ -55,7 +55,7 @@ test('audit, private session, client feedback, immutable versions and stale writ
   assert.equal(feedback.bundle.changeRequests.length, 1);
   assert.equal((await request('brief-projects', client.bundle)).code, 409);
 
-  const next = feedback.bundle;
+  const next = (await request('brief-projects/' + id, null, signup.cookie)).bundle;
   next.snapshots = [{ version: 1, title: next.project.title, source: next.project.message, items: structuredClone(next.items) }];
   const published = await request('brief-projects', next, signup.cookie);
   assert.equal(published.bundle.snapshots.length, 1);
@@ -63,6 +63,7 @@ test('audit, private session, client feedback, immutable versions and stale writ
   published.bundle.project.approved_version = 1;
   const approved = await request('brief-projects', published.bundle);
   assert.equal(approved.bundle.project.approved_version, 1);
+  approved.bundle = (await request('brief-projects/' + id, null, signup.cookie)).bundle;
   approved.bundle.snapshots[0].title = 'Rewrite attempt';
   approved.bundle.project.title = 'A new draft';
   const edited = await request('brief-projects', approved.bundle, signup.cookie);

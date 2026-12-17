@@ -22,7 +22,9 @@ function load(name) {
   return entry;
 }
 http.createServer((req, res) => {
-  const pathname = new URL(req.url, 'http://localhost').pathname;
+  let pathname;
+  try { pathname = new URL(req.url, 'http://localhost').pathname; }
+  catch { res.writeHead(400).end(); return; }
   if (pathname.startsWith('/api/')) return api(req, res);
   const entry = files.get(pathname);
   if (!entry || (req.method !== 'GET' && req.method !== 'HEAD')) { res.writeHead(entry ? 405 : 404).end(); return; }

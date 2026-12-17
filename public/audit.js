@@ -3,7 +3,7 @@
     const budgetWord = String.raw`\b(?:budget|budjet|butjet|bugdet|spending\s+limit|(?:max|maximum)\s+spend|(?:can|could)\s+spend)\b`;
   const amount = String.raw`\d+(?:,\d{2,3})*(?:\.\d+)?(?:\s*(?:k|thousand|hazaar|hazar|lakh|lac|million)\b)?`;
   const money = String.raw`(?:(?:₹|\$|£|€|\b(?:INR|USD|GBP|EUR|Rs\.?))\s*${amount}|${amount}\s*(?:INR|USD|GBP|EUR|rupees?|rupaye?|ru|dollars?|pounds?|euros?)\b)`;
-  const budgetAmount = String.raw`(?:${money}|${amount}(?![\d,]|\.\d|\s*(?:pages?|days?|weeks?|months?|hours?|screens?|users?)\b)(?=\s|$|[.!?–—-]))`;
+  const budgetAmount = String.raw`(?:${money}|${amount}(?!\d|,\d|\.\d|\s*(?:pages?|days?|weeks?|months?|hours?|screens?|users?)\b)(?=\s|$|[.,;!?)–—-]))`;
   const range = String.raw`(?:(?:between\s+)?${budgetAmount}\s*(?:–|—|-|to\b|and\b|se\b)\s*${budgetAmount})(?:\s+tak\b)?`;
   const budgetExpression = new RegExp(
     String.raw`${budgetWord}\s*(?:(?:is|of|around|about|under|up to|hai|approx(?:imately)?)\s+|[:=]\s*){0,3}(?:${range}|${budgetAmount})` +
@@ -14,14 +14,14 @@
   const budgetMention = new RegExp(budgetWord, 'i');
   const calendarDate = /\d{1,2}\s+(?:जनवरी|फरवरी|फ़रवरी|मार्च|अप्रैल|मई|जून|जुलाई|अगस्त|सितंबर|सितम्बर|अक्टूबर|नवंबर|नवम्बर|दिसंबर|दिसम्बर)\s+\d{4}|\b(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{4}|\d{1,2}[/-]\d{1,2}[/-]\d{4})\b/gi;
   const requirementCue = /\b(?:must|required|include|support|allow|add|needs?|want|should|chahiye|zaroori|hona|no|without|exclude|nahi)\b|चाहिए|ज़रूरी|नहीं|शामिल/u;
-  const excludedCue = /(?:do not|don't) (?:add|need|include)|^(?:no|without|exclude)\b|\b(?:not\s+(?:required|needed|allowed)|nahin?(?:\s+chahiye)?)\b|नहीं/u;
+  const excludedCue = /(?:do not|don['’]?t|does not|doesn['’]t|will not|won['’]t) (?:add|need|include|require|want(?! (?:[\w'’]+ ){0,2}to\b))|^(?:no|without|exclude)\b|\b(?:not\s+(?:required|needed|allowed)|nahin?(?:\s+chahiye)?)\b|नहीं/u;
 
   const fields = [
     ['Core deliverable', 'What should users be able to do in v1?', /[^।.!?\n]{0,120}(?:वेबसाइट|ऐप|पोर्टल|वेब ऐप)[^।.!?\n]{0,60}|\b(?:build|create|develop|need|want|banao)\b[^.!?\n]{3,180}|[^.!?\n]{3,180}\bchahiye\b/gi],
     ['Target platform', 'Which platforms should v1 support?', /वेबसाइट|वेब ऐप|ऐप|एंड्रॉइड|आईओएस|पोर्टल|\b(?:website|web app|mobile app|android|ios|portal|app)\b/gi],
     ['Delivery milestone & date', 'What is the target delivery date?', /\b(?:(?:by\s+)?(?:next\s+|this\s+)?(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)(?:\s+tak)?|asap|soon|jaldi|kal tak|tomorrow|today|(?:within\s+|in\s+)?\d+\s*(?:days?|weeks?|din|hafte)(?:\s+(?:tak|mein|me))?|\d{4}-\d{2}-\d{2})\b/gi],
     ['Budget', 'What is the approved budget?', budgetExpression],
-    ['Payment method', 'Which payment methods are in scope?', /\b(?:(?:no|without|exclude|do not (?:need|include|add|want)|don't (?:need|include|add|want))\s+(?:any\s+)?(?:online\s+)?payments?(?:\s+(?:or|and)\s+checkout)?(?!\s+(?:deadline|schedule|terms|date|details)\b)|(?:online\s+)?payments?(?:\s+(?:or|and)\s+checkout)?\s+(?:(?:is|are)\s+)?not\s+(?:needed|required|allowed)|(?:UPI|cash(?:\s+on\s+delivery)?|COD|card(?:\s+payments?)?|bank\s+transfer)\s+(?:chalega|chalegi|accepted|only)|(?:no|without)\s+(?:UPI|cash(?:\s+on\s+delivery)?|COD|card\s+payments?|bank\s+transfer)|online\s+payments?|cash\s+on\s+delivery|COD|card\s+payments?|bank\s+transfer|UPI)\b/gi],
+    ['Payment method', 'Which payment methods are in scope?', /\b(?:(?:no need (?:for|of)|no|without|exclude|(?:do not|don['’]?t) (?:need|include|add|want))\s+(?:any\s+)?(?:online\s+)?payments?(?:\s+(?:or|and)\s+checkout)?(?!\s+(?:deadline|schedule|terms|date|details)\b)|(?:online\s+)?payments?(?:\s+(?:or|and)\s+checkout)?\s+(?:(?:is|are)\s+)?not\s+(?:needed|required|allowed)|(?:UPI|cash(?:\s+on\s+delivery)?|COD|card(?:\s+payments?)?|bank\s+transfer)\s+(?:chalega|chalegi|accepted|only)|(?:no need (?:for|of)|no|without|(?:do not|don['’]?t) (?:need|want|accept|include|add))\s+(?:UPI|cash(?:\s+on\s+delivery)?|COD|card\s+payments?|bank\s+transfer)|online\s+payments?|cash\s+on\s+delivery|COD|card\s+payments?|bank\s+transfer|UPI)\b/gi],
     ['Order / lead handoff', 'Where should staff receive new requests?', /\b(?:WhatsApp|email|staff dashboard)\b/gi]
   ];
   const vague = /\b(?:asap|soon|jaldi|kal tak|app|fast|quickly)\b/i;
@@ -45,6 +45,14 @@
     return base.toISOString().slice(0, 10);
   }
 
+  // Drops the clauses a client has ruled out, so "no blog" never becomes a deliverable.
+  function wantedParts(line) {
+    if (!excludedCue.test(line.toLowerCase())) return [line];
+    return line.split(/[;,]|\s+(?=(?:but|lekin|and)\b)|\s+(?=(?:do not|don['’]?t|does not|doesn['’]t)\b)/i)
+      .map(part => part.trim().replace(/^(?:but|lekin|and)\s+/i, ''))
+      .filter(part => part && !excludedCue.test(part.toLowerCase()));
+  }
+
   function analyze(message, { referenceDate } = {}) {
     const source = String(message || '');
     const passages = source.split(/(?<=[.!?।])\s+|\n+/).filter(line =>
@@ -59,7 +67,8 @@
         }
         if(index===4 && /ऑनलाइन भुगतान|ऑनलाइन पेमेंट|(?:भुगतान|पेमेंट)\s+नहीं|\b(?:online\s+)?payments?\s+(?:nahi|nahin)/i.test(line)) return [line.replace(/[.!?।]+$/,'')];
         const dates = index === 2 ? Array.from(line.matchAll(calendarDate), hit => hit[0]) : [];
-        return [...dates, ...Array.from(line.matchAll(expression), hit => hit[0])];
+        const parts = index < 2 ? wantedParts(line) : [line];
+        return [...dates, ...parts.flatMap(part => Array.from(part.matchAll(expression), hit => hit[0]))];
       }))];
       const values = new Set(quotes.map(quote => quote.toLowerCase().replace(/\s+/g, ' ')));
       const contradiction = ([2, 3].includes(index) && values.size > 1) ||
@@ -69,7 +78,7 @@
             const vagueBudget = index === 3 && quotes.length === 0
         ? passages.find(line => budgetMention.test(line))
         : '';
-      const quote = quotes[0] || vagueBudget || '';
+      const quote = (index === 4 && quotes.find(q => !excludedCue.test(q.toLowerCase()))) || quotes[0] || vagueBudget || '';
       const ambiguous = contradiction ||!!vagueBudget || (index === 1 && (values.size > 1 || /^(app|mobile app)$/i.test(quote))) ||
         (index === 2 && vague.test(quote));
       const status = !quote ? 'Missing' : ambiguous ? 'Unclear' : index === 4 && quotes.every(value => excludedCue.test(value.toLowerCase())) ? 'Out of scope' : 'Confirmed';

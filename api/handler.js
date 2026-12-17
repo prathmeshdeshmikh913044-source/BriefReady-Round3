@@ -38,6 +38,25 @@ const validSnapshot = (snapshot, version) => snapshot?.version === version && va
     (!(item.checked || item.status === 'Confirmed') || (typeof item.client_answer === 'string' && item.client_answer.trim()) ||
       (typeof item.quote === 'string' && item.quote.length && snapshot.source.includes(item.quote))));
 const emailOK = email => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254;
+// In-memory attempt limits. They reset on restart and assume the single instance described in the README.
+const hits = new Map();
+function limit(key, max, windowMs) {
+  const now = Date.now();
+  let entry = hits.get(key);
+  if (!entry || entry.until <= now) {
+    if (hits.size >= 10000) for (const [k, v] of hits) if (v.until <= now) hits.delete(k);
+    entry = { count: 0, until: now + windowMs };
+    hits.set(key, entry);
+  }
+  if (++entry.count > max) throw fail(429, 'Too many attempts. Please wait and try again.');
+}
+// The last X-Forwarded-For entry is the one added by the hosting proxy.
+const clientIp = req => String(req.headers['x-forwarded-for'] || '').split(',').pop().trim() || req.socket?.remoteAddress || '';
+// What a non-owner may see: open items the freelancer has not published stay on the server.
+const hidden = item => !item.published_to_client && !item.client_answer && !item.checked && !['Confirmed', 'Out of scope'].includes(item.status);
+const clientView = bundle => ({ ...bundle, partial: true, versions: [],
+  items: (bundle.items || []).filter(item => !hidden(item)),
+  snapshots: (bundle.snapshots || []).map(s => ({ ...s, items: s.items.filter(item => !hidden(item)) })) });
 function publicUser(user) {
   return { id: user.id, role: user.role, email: user.email, email_confirmed: user.googleSub ? true : undefined, user_metadata: { full_name: user.name } };
 }
@@ -77,11 +96,11 @@ module.exports = async function handler(req, res) {
     const token = req.headers.cookie?.match(/(?:^|;\s*)br_session=([a-f0-9]{48})(?:;|$)/)?.[1];
     const session = token && get('session:' + digest(token));
     const user = session && session.until > Date.now() && get('user:' + session.email);
-    const signedIn = user && user.epoch === session.epoch ? user : null;
+    const signedIn = user && user.id === session.id && user.epoch === session.epoch ? user : null;
     const writeSession = account => {
       const next = random();
       if (token) remove('session:' + digest(token));
-      put('session:' + digest(next), { email: account.email, epoch: account.epoch, until: Date.now() + 604800000 });
+      put('session:' + digest(next), { id: account.id, email: account.email, epoch: account.epoch, until: Date.now() + 604800000 });
       const secure = req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https';
       res.setHeader('Set-Cookie', 'br_session=' + next + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800' + (secure ? '; Secure' : ''));
     };
@@ -135,6 +154,7 @@ module.exports = async function handler(req, res) {
     }
     if (route === '/api/auth/me') return send(200, { authenticated: Boolean(signedIn), user: signedIn ? publicUser(signedIn) : null });
     if (route === '/api/analyze' && method === 'POST') {
+      limit('analyze:' + clientIp(req), 30, 60000);
       const { message, referenceDate } = await body(req);
       if (typeof message !== 'string' || !message.trim() || message.length > 8000) throw fail(400, 'Enter a client message of up to 8,000 characters.');
       const start = performance.now();
@@ -157,6 +177,10 @@ module.exports = async function handler(req, res) {
       if (route === '/api/auth/signup' || route === '/api/auth/login') {
         if (!emailOK(email)) throw fail(400, 'Enter a valid email address.');
         let account = get('user:' + email);
+        if (route.endsWith('/login')) {
+          limit('login:' + clientIp(req) + ':' + email, 10, 900000);
+          limit('login-ip:' + clientIp(req), 50, 900000);
+        }
         if (route.endsWith('/signup')) {
           if (account) throw fail(409, 'Unable to create account with these details.');
           const name = String(input.fullName || '').trim();
@@ -175,11 +199,13 @@ module.exports = async function handler(req, res) {
       if (route.endsWith('/forgot-password')) {
         if (!emailOK(email)) throw fail(400, 'Enter a valid email address.');
         if (!process.env.RESEND_API_KEY || !process.env.RESET_FROM || !process.env.PUBLIC_URL) throw fail(503, 'Password reset email is unavailable.');
+        limit('forgot-ip:' + clientIp(req), 10, 3600000);
+        limit('forgot:' + email, 3, 3600000);
         const account = get('user:' + email);
         if (account) {
           const reset = random();
           await sendReset(email, reset);
-          put('reset:' + digest(reset), { email, epoch: account.epoch, until: Date.now() + 1800000 });
+          put('reset:' + digest(reset), { id: account.id, email, epoch: account.epoch, until: Date.now() + 1800000 });
         }
         return send(200, { ok: true });
       }
@@ -187,7 +213,7 @@ module.exports = async function handler(req, res) {
         const key = 'reset:' + digest(String(input.token || ''));
         const reset = get(key);
         const account = reset && get('user:' + reset.email);
-        if (!account || reset.until < Date.now() || reset.epoch !== account.epoch) throw fail(400, 'This reset link has expired.');
+        if (!account || reset.id !== account.id || reset.until < Date.now() || reset.epoch !== account.epoch) throw fail(400, 'This reset link has expired.');
         if (!passwordOk(input.password)) throw fail(400, 'Use 8+ characters, uppercase, a number and a special character.');
         put('user:' + reset.email, { ...account, password: hash(input.password), epoch: account.epoch + 1 });
         remove(key);
@@ -210,8 +236,17 @@ module.exports = async function handler(req, res) {
       if (route.endsWith('/delete-account')) {
         if (!matches(input.password, signedIn.password)) throw fail(400, 'Check your password.');
         remove('user:' + signedIn.email);
-        for (const row of database().prepare("SELECT key,value FROM records WHERE key LIKE 'brief:%' OR key LIKE 'upload:%'").all()) {
-          if (JSON.parse(row.value).owner === signedIn.id) remove(row.key);
+        // Briefs a client has approved, or is working on through the marketplace, outlive the freelancer's account.
+        const jobs = new Set((get('market:v1')?.projects || []).map(p => p.id));
+        const kept = new Set();
+        for (const row of database().prepare("SELECT key,value FROM records WHERE key LIKE 'brief:%'").all()) {
+          const record = JSON.parse(row.value), id = row.key.slice(6);
+          if (record.owner !== signedIn.id) continue;
+          if (jobs.has(id) || record.bundle?.project?.approved_version > 0) kept.add(id); else remove(row.key);
+        }
+        for (const row of database().prepare("SELECT key,value FROM records WHERE key LIKE 'upload:%'").all()) {
+          const upload = JSON.parse(row.value);
+          if (upload.owner === signedIn.id && !kept.has(upload.projectId)) remove(row.key);
         }
         remove('profile:' + signedIn.id);
         remove('latest:' + signedIn.id);
@@ -232,7 +267,7 @@ module.exports = async function handler(req, res) {
       if (!signedIn) throw fail(401,'Sign in to continue.');
       if (route === '/api/events' && method === 'GET') {
         return market.subscribe(signedIn.id,res,()=>session.until>Date.now() &&
-          get('session:'+digest(token)) && get('user:'+session.email)?.epoch===session.epoch);
+          get('session:'+digest(token)) && get('user:'+session.email)?.id===session.id && get('user:'+session.email)?.epoch===session.epoch);
       }
       const input = method==='GET' ? {} : await body(req);
       if (!input || typeof input !== 'object') throw fail(400,'Invalid request.');
@@ -333,6 +368,8 @@ module.exports = async function handler(req, res) {
           }
         }
       } else if (previous) {
+        // A filtered copy must never overwrite the owner's full brief.
+        if (bundle.partial) throw fail(409, 'Reload to open the full brief before saving.');
         stored.project.approved_version = previous.project.approved_version;
         stored.approvalNote = previous.approvalNote;
         stored.approval = previous.approval;
@@ -346,6 +383,7 @@ module.exports = async function handler(req, res) {
         if (bundle.snapshots.length > 1 || (bundle.snapshots[0] && !validSnapshot(bundle.snapshots[0], 1))) throw fail(400, 'Invalid version snapshot.');
         stored.snapshots = bundle.snapshots.map(snapshot => ({ ...snapshot, at: new Date().toISOString() }));
       }
+      delete stored.partial;
       stored.revision = (revision?.number || 0) + 1;
       const owner = revision?.owner || signedIn.id;
       put(key, { owner, number: stored.revision, bundle: stored });
@@ -361,13 +399,13 @@ module.exports = async function handler(req, res) {
         market.emit(job.clientId);market.emit(job.freelancerId);
       }
       if(job&&job.clientId!==signedIn?.id)market.emit(job.clientId,'brief_updated',{projectId:job.id,revision:stored.revision});
-      return send(200, { bundle: stored });
+      return send(200, { bundle: signedIn?.id === owner ? stored : clientView(stored) });
     }
     const match = route.match(/^\/api\/brief-projects\/([A-Fa-f0-9]{48})$/);
     if (match && method === 'GET') {
       const record = get('brief:' + match[1].toUpperCase());
       if (!record) throw fail(404, 'Shared brief not found.');
-      return send(200, { bundle: record.bundle });
+      return send(200, { bundle: signedIn?.id === record.owner ? record.bundle : clientView(record.bundle) });
     }
     throw fail(404, 'This action is unavailable.');
   } catch (error) {
